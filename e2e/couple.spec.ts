@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { devices, expect, type Page, test } from "@playwright/test";
 
 const PASSWORD = "correct horse battery";
@@ -9,7 +10,30 @@ async function fillRegister(page: Page, name: string, email: string | null) {
   await page.getByLabel("Hasło").fill(PASSWORD);
 }
 
+function totp(secret: string) {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  let accumulator = 0;
+  let bits = 0;
+  const bytes: number[] = [];
+  for (const character of secret.toUpperCase().replace(/=+$/, "")) {
+    const value = alphabet.indexOf(character);
+    if (value < 0) throw new Error("Unexpected TOTP secret encoding");
+    accumulator = (accumulator << 5) | value;
+    bits += 5;
+    if (bits >= 8) {
+      bits -= 8;
+      bytes.push((accumulator >> bits) & 0xff);
+    }
+  }
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000)));
+  const digest = createHmac("sha1", Buffer.from(bytes)).update(counter).digest();
+  const offset = digest.readUInt8(digest.length - 1) & 0x0f;
+  return String((digest.readUInt32BE(offset) & 0x7fffffff) % 1000000).padStart(6, "0");
+}
+
 test("a couple sets up a shared budget with equal permissions", async ({ page, browser }) => {
+  test.setTimeout(60_000);
   // 1. First run → setup screen → admin account.
   await page.goto("/");
   await expect(page).toHaveURL(/\/setup$/);
@@ -89,11 +113,337 @@ test("a couple sets up a shared budget with equal permissions", async ({ page, b
   await expect(page).toHaveURL(/\/login$/);
   await page.getByLabel("Email").fill("filip@example.com");
   await page.getByLabel("Hasło").fill("wrong password!!");
-  await page.getByRole("button", { name: "Zaloguj" }).click();
+  await page.getByRole("button", { name: "Zaloguj", exact: true }).click();
   await expect(page.getByText("Nieprawidłowy email lub hasło")).toBeVisible();
   await page.getByLabel("Hasło").fill(PASSWORD);
-  await page.getByRole("button", { name: "Zaloguj" }).click();
+  await page.getByRole("button", { name: "Zaloguj", exact: true }).click();
   await expect(page).toHaveURL(budgetUrl);
+
+  // 8. Phase 2: accounts, categories and transactions.
+  await expect(page.getByText("Pierwsze kroki")).toBeVisible();
+  await page.screenshot({ path: `${shots}/09-getting-started.png` });
+  await page.getByRole("button", { name: "Dodaj konto" }).first().click();
+  await page.getByLabel("Nazwa konta").fill("mBank wspólne");
+  await page.getByLabel("Obecne saldo").fill("5 000");
+  await page.getByRole("dialog").getByRole("button", { name: "Dodaj konto" }).click();
+  await expect(page).toHaveURL(/\/accounts\/[0-9a-f-]{36}$/);
+  await expect(page.getByRole("heading", { name: /mBank wspólne/ })).toBeVisible();
+  await expect(page.getByRole("cell", { name: "Saldo początkowe" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Dodaj konto" }).first().click();
+  await page.getByLabel("Nazwa konta").fill("Oszczędności");
+  await page.getByLabel("Rodzaj").click();
+  await page.getByRole("option", { name: "Oszczędnościowe" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Dodaj konto" }).click();
+  await expect(page.getByRole("heading", { name: /Oszczędności/ })).toBeVisible();
+
+  // Categories (the budget starts empty).
+  await page.goto(budgetUrl);
+  await page.getByRole("button", { name: "Dodaj grupę" }).click();
+  await page.getByLabel("Nazwa grupy").fill("Codzienne");
+  await page.getByRole("button", { name: "Zapisz" }).click();
+  for (const name of ["Jedzenie", "Chemia"]) {
+    await page.getByRole("button", { name: "Dodaj kategorię" }).click();
+    await page.getByLabel("Nazwa kategorii").fill(name);
+    await page.getByRole("button", { name: "Zapisz" }).click();
+    await expect(page.getByRole("listitem").filter({ hasText: name })).toBeVisible();
+  }
+  await expect(page.getByText("Pierwsze kroki")).toBeHidden();
+
+  // Expense via the N shortcut, with calculator input and a new payee.
+  await page.keyboard.press("n");
+  await expect(page.getByRole("dialog", { name: "Nowa transakcja" })).toBeVisible();
+  await page.getByLabel("Kwota").fill("120+35,50");
+  await page.getByLabel("Odbiorca").click();
+  await page.getByPlaceholder("np. Biedronka").fill("Biedronka");
+  await page.getByRole("option", { name: /Dodaj „Biedronka”/ }).click();
+  await page.getByLabel("Kategoria").click();
+  await page.getByRole("option", { name: "Jedzenie" }).click();
+  await page.screenshot({ path: `${shots}/10-transaction-form.png` });
+  await page.getByRole("button", { name: "Zapisz", exact: true }).click();
+  await expect(page.getByRole("dialog")).toBeHidden();
+  await expect(page.getByRole("listitem").filter({ hasText: "Jedzenie" })).toContainText("-155,50");
+
+  // 9. Ola adds an expense on her phone; the category is suggested from the payee.
+  await ola.goto(budgetUrl);
+  await ola.getByRole("link", { name: "Transakcje" }).click();
+  await expect(ola.getByRole("button", { name: /Biedronka/ })).toBeVisible();
+  await ola.getByRole("button", { name: "Dodaj transakcję" }).click();
+  await ola.getByLabel("Kwota").fill("40");
+  await ola.getByLabel("Odbiorca").click();
+  await ola.getByPlaceholder("np. Biedronka").fill("bied");
+  await ola.getByRole("option", { name: "Biedronka", exact: true }).click();
+  await expect(ola.getByLabel("Kategoria")).toHaveText("Jedzenie");
+  await ola.screenshot({ path: `${shots}/11-mobile-transaction-form.png` });
+  await ola.getByRole("button", { name: "Zapisz", exact: true }).click();
+  await expect(ola.getByText("Zapisano")).toBeVisible();
+  await expect(ola.getByRole("button", { name: /Biedronka.*-40,00/ })).toBeVisible();
+  await ola.screenshot({ path: `${shots}/12-mobile-register.png` });
+
+  // Filip sees Ola's expense and the category total.
+  await page.reload();
+  await expect(page.getByRole("listitem").filter({ hasText: "Jedzenie" })).toContainText("-195,50");
+  await page.screenshot({ path: `${shots}/13-budget-categories.png`, fullPage: true });
+
+  // Assign money with the calculator and move it between categories.
+  const foodAssignment = page.getByLabel("Jedzenie · Przydzielono");
+  const cleaningAssignment = page.getByLabel("Chemia · Przydzielono");
+  await foodAssignment.fill("200+100");
+  await foodAssignment.press("Enter");
+  await expect(cleaningAssignment).toBeFocused();
+  await expect(foodAssignment).toHaveValue("300");
+  await page.getByRole("button", { name: "Przenieś pieniądze · Jedzenie" }).click();
+  const move = page.getByRole("dialog");
+  await move.getByLabel("Kategoria docelowa").click();
+  await page.getByRole("option", { name: "Chemia" }).click();
+  await move.getByLabel("Kwota").fill("50");
+  await move.getByRole("button", { name: "Przenieś pieniądze", exact: true }).click();
+  await expect(foodAssignment).toHaveValue("250");
+  await expect(cleaningAssignment).toHaveValue("50");
+  await page.screenshot({ path: `${shots}/16-monthly-budget.png`, fullPage: true });
+
+  await ola.goto(budgetUrl);
+  await expect(ola.getByLabel("Chemia · Przydzielono")).toHaveValue("50");
+  await ola.screenshot({ path: `${shots}/17-mobile-monthly-budget.png`, fullPage: true });
+  await page.getByRole("heading", { name: "Do przydzielenia" }).click();
+  await page.keyboard.press("ArrowRight");
+  await expect(foodAssignment).toHaveValue("0");
+  await expect(page.getByRole("button", { name: "Przenieś pieniądze · Jedzenie" })).toContainText(
+    "54,50",
+  );
+  await page.keyboard.press("ArrowLeft");
+  await expect(foodAssignment).toHaveValue("250");
+
+  // Funding a future month reduces the current amount available to assign.
+  const futureAssigned = page.getByText("Przydzielono w przyszłych miesiącach:", { exact: false });
+  await expect(futureAssigned).toHaveCount(0);
+  await page.getByRole("button", { name: "Następny miesiąc" }).click();
+  await cleaningAssignment.fill("60");
+  await cleaningAssignment.press("Enter");
+  await expect(cleaningAssignment).toHaveValue("60");
+  await page.getByRole("button", { name: "Poprzedni miesiąc" }).click();
+  await expect(futureAssigned).toContainText("60,00");
+  await page.screenshot({ path: `${shots}/24-future-assignments.png`, fullPage: true });
+
+  // 10. Transfer to savings: both balances change, no category needed.
+  await page.keyboard.press("n");
+  await page.getByRole("button", { name: "Przelew" }).click();
+  await page.getByLabel("Kwota").fill("1000");
+  await page.getByLabel("Na konto").click();
+  await page.getByRole("option", { name: "Oszczędności" }).click();
+  await expect(page.getByText("nie potrzebuje kategorii")).toBeVisible();
+  await page.getByRole("button", { name: "Zapisz", exact: true }).click();
+  await expect(page.getByRole("dialog")).toBeHidden();
+
+  await page.getByRole("link", { name: "Transakcje" }).click();
+  await expect(page.getByRole("cell", { name: "Przelew: Oszczędności" })).toBeVisible();
+  await expect(page.getByRole("cell", { name: "Przelew: mBank wspólne" })).toBeVisible();
+  const sidebar = page.getByRole("complementary");
+  await expect(sidebar.getByRole("link", { name: /Oszczędności/ })).toContainText("1000,00");
+  await expect(sidebar.getByRole("link", { name: /mBank wspólne/ })).toContainText("3804,50");
+  await page.screenshot({ path: `${shots}/14-register.png`, fullPage: true });
+
+  // 11. Reconcile mBank against the bank's cleared balance (only the opening balance is cleared).
+  await sidebar.getByRole("link", { name: /mBank wspólne/ }).click();
+  await page.getByRole("button", { name: "Uzgodnij" }).click();
+  await page.getByRole("button", { name: "Nie, podam saldo" }).click();
+  await page.getByLabel("Saldo rozliczone w banku").fill("4990");
+  await expect(page.getByText("Różnica -10,00")).toBeVisible();
+  await page.getByRole("dialog").getByRole("button", { name: "Uzgodnij" }).click();
+  await expect(page.getByRole("cell", { name: "Korekta salda (uzgodnienie)" })).toBeVisible();
+  await page.screenshot({ path: `${shots}/15-account.png`, fullPage: true });
+
+  // A funded card purchase reserves cash until the bank transfer pays the card.
+  await page.goto(budgetUrl);
+  await sidebar.getByRole("button", { name: "Dodaj konto" }).click();
+  await page.getByLabel("Nazwa konta").fill("Visa wspólna");
+  await page.getByLabel("Rodzaj").click();
+  await page.getByRole("option", { name: "Karta kredytowa" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Dodaj konto" }).click();
+  await expect(page.getByRole("heading", { name: /Visa wspólna/ })).toBeVisible();
+
+  await page.goto(budgetUrl);
+  await expect(page.getByRole("heading", { name: "Spłaty kart kredytowych" })).toBeVisible();
+  await page.keyboard.press("n");
+  await page.getByLabel("Konto", { exact: true }).click();
+  await page.getByRole("option", { name: "Visa wspólna" }).click();
+  await page.getByLabel("Kwota").fill("20");
+  await page.getByLabel("Kategoria").click();
+  await expect(page.getByRole("option", { name: "Visa wspólna" })).toHaveCount(0);
+  await page.getByRole("option", { name: "Chemia" }).click();
+  await page.getByRole("button", { name: "Zapisz", exact: true }).click();
+
+  const reserve = page.getByRole("button", { name: "Przenieś pieniądze · Visa wspólna" });
+  await expect(reserve).toContainText("20,00");
+  await page.screenshot({ path: `${shots}/18-credit-card-reserve.png`, fullPage: true });
+  await ola.goto(budgetUrl);
+  await expect(
+    ola.getByRole("button", { name: "Przenieś pieniądze · Visa wspólna" }),
+  ).toContainText("20,00");
+  await ola.screenshot({ path: `${shots}/19-mobile-credit-card-reserve.png`, fullPage: true });
+
+  await page.keyboard.press("n");
+  await page.getByRole("button", { name: "Przelew" }).click();
+  await page.getByLabel("Z konta").click();
+  await page.getByRole("option", { name: "mBank wspólne" }).click();
+  await page.getByLabel("Na konto").click();
+  await page.getByRole("option", { name: "Visa wspólna" }).click();
+  await page.getByLabel("Kwota").fill("20");
+  await page.getByRole("button", { name: "Zapisz", exact: true }).click();
+  await expect(reserve).toHaveCount(0);
+  await expect(sidebar.getByRole("link", { name: /Visa wspólna/ })).toContainText("0,00");
+
+  // Monthly goals and accessible reordering.
+  await page.getByRole("button", { name: "Chemia", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Cel miesięczny" }).click();
+  await page.getByLabel("Kwota miesięczna").fill("100");
+  await page.getByRole("dialog").getByRole("button", { name: "Zapisz" }).click();
+  await expect(page.getByRole("progressbar", { name: /Brakuje 50,00/ })).toBeVisible();
+  const cleaning = page.getByRole("listitem").filter({ hasText: "Chemia" });
+  const food = page.getByRole("listitem").filter({ hasText: "Jedzenie" });
+  await cleaning.locator("[data-category-drag]").dragTo(food);
+  const categories = page.getByRole("listitem").filter({ hasText: /Chemia|Jedzenie/ });
+  await expect(categories.first()).toContainText("Chemia");
+  await page.screenshot({ path: `${shots}/20-goal-and-order.png`, fullPage: true });
+
+  // Reports exclude internal transfers. Audit is available under mobile More.
+  await page.getByRole("link", { name: "Raporty" }).click();
+  await expect(page.getByText("Wydatki według kategorii")).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "Majątek netto" })).toBeVisible();
+  await expect(page.getByRole("listitem").filter({ hasText: "Chemia" })).toContainText("20,00");
+  await page.screenshot({ path: `${shots}/21-reports.png`, fullPage: true });
+  await ola.goto(`${budgetUrl}/settings`);
+  await expect(ola.getByText("Przeniesiono kategorię")).toBeVisible();
+  await ola.getByRole("link", { name: "Raporty" }).click();
+  await expect(ola.getByRole("columnheader", { name: "Majątek netto" })).toBeVisible();
+  await ola.screenshot({ path: `${shots}/23-mobile-reports.png`, fullPage: true });
+
+  const monthSwitcher = ola.getByRole("group", { name: "Ostatni miesiąc" });
+  const now = new Date();
+  const polishMonth = new Intl.DateTimeFormat("pl-PL", { month: "long", year: "numeric" });
+  await expect(monthSwitcher).toContainText(polishMonth.format(now));
+  await monthSwitcher.getByRole("button", { name: "Poprzedni miesiąc" }).click();
+  await expect(monthSwitcher).toContainText(
+    polishMonth.format(new Date(now.getFullYear(), now.getMonth() - 1, 1)),
+  );
+  await expect(ola.locator('input[type="month"]')).toHaveCount(0);
+
+  // Bulk status changes in the register.
+  await page.getByRole("link", { name: "Transakcje" }).click();
+  await page.getByRole("button", { name: "Zaznacz transakcje" }).click();
+  const checkboxes = page.getByRole("checkbox", { name: "Zaznacz: Biedronka" });
+  await expect(checkboxes).toHaveCount(2);
+  for (const checkbox of await checkboxes.all()) await checkbox.check();
+  await page.getByRole("button", { name: "Oznacz jako rozliczone" }).click();
+  await expect(page.getByRole("button", { name: "Zaznacz transakcje" })).toBeVisible();
+
+  // Register a passkey on a virtual authenticator, then log in with it.
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("WebAuthn.enable");
+  await cdp.send("WebAuthn.addVirtualAuthenticator", {
+    options: {
+      protocol: "ctap2",
+      transport: "internal",
+      hasResidentKey: true,
+      hasUserVerification: true,
+      isUserVerified: true,
+      automaticPresenceSimulation: true,
+    },
+  });
+  await page.goto("/settings");
+  await page.getByRole("button", { name: "Dodaj klucz dostępu" }).click();
+  const passkeyCard = page.locator("[data-slot=card]").filter({ hasText: "Klucze dostępu" });
+  await expect(passkeyCard.getByRole("button", { name: "Usuń" })).toBeVisible();
+  await page.getByRole("button", { name: "Wyloguj" }).click();
+  await expect(page).toHaveURL(/\/login$/);
+  await page.getByRole("button", { name: "Zaloguj kluczem dostępu" }).click();
+  await expect(page).toHaveURL(budgetUrl);
+
+  // A password login with 2FA requires the second factor. Recovery codes work when the app is unavailable.
+  await page.goto("/settings");
+  const totpCard = page
+    .locator("[data-slot=card]")
+    .filter({ hasText: "Uwierzytelnianie dwuskładnikowe" });
+  await totpCard.getByLabel("Obecne hasło").fill(PASSWORD);
+  await totpCard.getByRole("button", { name: "Włącz uwierzytelnianie dwuskładnikowe" }).click();
+  const secret = (await totpCard.locator("code").textContent()) ?? "";
+  await totpCard.getByLabel("Kod z aplikacji").fill(totp(secret));
+  await totpCard.getByRole("button", { name: "Zweryfikuj kod" }).click();
+  await expect(totpCard.getByText("Kody zapasowe")).toBeVisible();
+  const recovery = (await totpCard.getByRole("listitem").first().textContent()) ?? "";
+  await totpCard.getByRole("button", { name: "Mam zapisane kody" }).click();
+  await expect(totpCard.getByText("Włączone dla logowania hasłem.")).toBeVisible();
+  await page.screenshot({ path: `${shots}/22-account-security.png`, fullPage: true });
+
+  await page.getByRole("button", { name: "Wyloguj" }).click();
+  await page.getByLabel("Email").fill("filip@example.com");
+  await page.getByLabel("Hasło").fill(PASSWORD);
+  await page.getByRole("button", { name: "Zaloguj", exact: true }).click();
+  await page.getByRole("button", { name: "Użyj kodu zapasowego" }).click();
+  expect((await page.request.get("/api/me")).status()).toBe(401);
+  await page.getByLabel("Kod zapasowy").fill(recovery);
+  await page.getByRole("button", { name: "Zweryfikuj kod" }).click();
+  await expect(page).toHaveURL(budgetUrl);
+
+  // An instance admin can disable their own 2FA after confirming.
+  await page.goto("/admin");
+  await page.getByRole("button", { name: "Wyłącz 2FA" }).click();
+  const confirmDisable = page.getByRole("dialog", { name: "Wyłączyć 2FA dla Filip?" });
+  await expect(confirmDisable).toBeVisible();
+  await confirmDisable.getByRole("button", { name: "Wyłącz 2FA" }).click();
+  await expect(page).toHaveURL(/\/login$/);
+  expect((await page.request.get("/api/me")).status()).toBe(401);
+  await page.getByLabel("Email").fill("filip@example.com");
+  await page.getByLabel("Hasło").fill(PASSWORD);
+  await page.getByRole("button", { name: "Zaloguj", exact: true }).click();
+  await expect(page).toHaveURL(budgetUrl);
+  await page.goto("/admin");
+  await expect(page.getByRole("button", { name: "Wyłącz 2FA" })).toHaveCount(0);
+
+  // Passkey actions are omitted in an insecure context and on an unsupported browser.
+  for (const missing of ["isSecureContext", "PublicKeyCredential"] as const) {
+    const context = await browser.newContext({ storageState: await page.context().storageState() });
+    try {
+      await context.addInitScript((key) => {
+        Object.defineProperty(window, key, {
+          value: key === "isSecureContext" ? false : undefined,
+        });
+      }, missing);
+      const unsupported = await context.newPage();
+      await unsupported.goto("/settings");
+      await expect(
+        unsupported.getByText(
+          "Klucze dostępu wymagają obsługiwanej przeglądarki i HTTPS lub localhost.",
+        ),
+      ).toBeVisible();
+      await expect(unsupported.getByRole("button", { name: "Dodaj klucz dostępu" })).toHaveCount(0);
+      await context.clearCookies();
+      await unsupported.goto("/login");
+      await expect(unsupported.getByRole("button", { name: "Zaloguj", exact: true })).toBeVisible();
+      await expect(
+        unsupported.getByRole("button", { name: "Zaloguj kluczem dostępu" }),
+      ).toHaveCount(0);
+    } finally {
+      await context.close();
+    }
+  }
+
+  await page.goto(budgetUrl);
+
+  // The installable app can show a fallback without caching private budget data.
+  await expect(page.locator('link[rel="manifest"]')).toHaveAttribute(
+    "href",
+    "/manifest.webmanifest",
+  );
+  await page.evaluate(() => navigator.serviceWorker.ready.then(() => undefined));
+  await page.context().setOffline(true);
+  try {
+    await page.reload();
+    await expect(page.getByText("Brak połączenia z serwerem.", { exact: false })).toBeVisible();
+    await expect(page.getByText("Nasz budżet", { exact: true })).toHaveCount(0);
+  } finally {
+    await page.context().setOffline(false);
+  }
 
   await phone.close();
 });

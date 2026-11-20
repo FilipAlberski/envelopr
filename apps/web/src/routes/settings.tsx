@@ -7,6 +7,7 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { FormField } from "@/components/form-field";
 import { PageHeader } from "@/components/page-header";
+import { SecuritySettings } from "@/components/security-settings";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
@@ -163,6 +164,7 @@ export function SettingsPage() {
         </Card>
         <AppearanceCard />
         <ChangePasswordCard />
+        <SecuritySettings key={me.id} enabled={Boolean(me.twoFactorEnabled)} />
         <Card>
           <CardHeader>
             <CardTitle>{t("settings.session")}</CardTitle>

@@ -1,6 +1,7 @@
 import { BUDGET_ROLES } from "@envelopr/shared";
+import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { budgetRole } from "../src/db/schema.ts";
+import { auditLog, budgetRole, twoFactor, user } from "../src/db/schema.ts";
 import { cookieHeader, createTestApp, PASSWORD, type TestApp } from "./helpers.ts";
 
 let t: TestApp;
@@ -157,6 +158,45 @@ describe("admin", () => {
     expect(me.statusCode).toBe(401);
     expect((await t.login("ola@example.com")).statusCode).toBe(401);
     expect((await t.login("ola@example.com", "a brand new password")).statusCode).toBe(200);
+  });
+
+  it("only an admin can disable 2FA, revoking every login and recording an instance audit entry", async () => {
+    const { admin, partner } = await t.setupCouple();
+    const secondSession = cookieHeader(await t.login("ola@example.com"));
+    // Seed the verified factor that Better Auth would store after setup.
+    await t.db.insert(twoFactor).values({
+      id: crypto.randomUUID(),
+      userId: partner.user.id,
+      secret: "unused",
+      backupCodes: "unused",
+      verified: true,
+    });
+    await t.db.update(user).set({ twoFactorEnabled: true }).where(eq(user.id, partner.user.id));
+    const url = `/api/admin/users/${partner.user.id}/disable-2fa`;
+    const before = await t.login("ola@example.com");
+    expect(before.json()).toMatchObject({ twoFactorRedirect: true });
+    expect((await t.request({ method: "POST", url, cookie: partner.cookie })).statusCode).toBe(403);
+    expect((await t.login("ola@example.com")).json()).toMatchObject({ twoFactorRedirect: true });
+
+    expect((await t.request({ method: "POST", url, cookie: admin.cookie })).statusCode).toBe(204);
+    for (const cookie of [partner.cookie, secondSession]) {
+      expect((await t.request({ method: "GET", url: "/api/me", cookie })).statusCode).toBe(401);
+    }
+    const login = await t.login("ola@example.com");
+    expect(login.statusCode).toBe(200);
+    expect(login.json().twoFactorRedirect).toBeUndefined();
+    const me = await t.request({ method: "GET", url: "/api/me", cookie: cookieHeader(login) });
+    expect(me.json()).toMatchObject({ id: partner.user.id, twoFactorEnabled: false });
+    expect(
+      await t.db.select().from(twoFactor).where(eq(twoFactor.userId, partner.user.id)),
+    ).toHaveLength(0);
+    const entries = await t.db
+      .select()
+      .from(auditLog)
+      .where(eq(auditLog.action, "user.two_factor_disabled"));
+    expect(entries).toEqual([
+      expect.objectContaining({ budgetId: null, userId: admin.user.id, entityId: partner.user.id }),
+    ]);
   });
 });
 

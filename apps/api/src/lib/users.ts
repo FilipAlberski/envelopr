@@ -1,7 +1,7 @@
 import { count, eq } from "drizzle-orm";
 import type { Auth } from "../auth/auth.ts";
-import type { Db } from "../db/index.ts";
-import { user } from "../db/schema.ts";
+import type { Db, DbOrTx } from "../db/index.ts";
+import { session, twoFactor, user } from "../db/schema.ts";
 import { conflict, notFound } from "./errors.ts";
 
 export interface NewUser {
@@ -16,7 +16,7 @@ export async function countUsers(db: Db): Promise<number> {
   return row?.n ?? 0;
 }
 
-export async function findUserByEmail(db: Db, email: string) {
+export async function findUserByEmail(db: DbOrTx, email: string) {
   const [row] = await db.select().from(user).where(eq(user.email, email.toLowerCase())).limit(1);
   return row ?? null;
 }
@@ -65,4 +65,16 @@ export async function setUserPassword(db: Db, auth: Auth, userId: string, newPas
     });
   }
   await ctx.internalAdapter.deleteUserSessions(userId);
+}
+
+/** Clears the second factor and revokes every session for the user. */
+export async function disableUserTwoFactor(tx: DbOrTx, userId: string) {
+  const [updated] = await tx
+    .update(user)
+    .set({ twoFactorEnabled: false })
+    .where(eq(user.id, userId))
+    .returning({ id: user.id });
+  if (!updated) throw notFound("Nie ma takiego użytkownika");
+  await tx.delete(twoFactor).where(eq(twoFactor.userId, userId));
+  await tx.delete(session).where(eq(session.userId, userId));
 }

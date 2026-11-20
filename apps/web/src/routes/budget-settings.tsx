@@ -6,11 +6,12 @@ import {
   emailSchema,
 } from "@envelopr/shared";
 import { useSuspenseQuery } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { LogOut, Trash2, UserPlus } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
+import { BudgetAudit } from "@/components/budget-audit";
 import { PageHeader } from "@/components/page-header";
 import {
   AlertDialog,
@@ -347,6 +348,13 @@ export function BudgetSettingsPage({ budgetId }: { budgetId: string }) {
       <PageHeader
         title={t("budgetSettings.title")}
         description={t("budgetSettings.currencyFixed", { currency: budget.currency })}
+        actions={
+          <Button asChild variant="outline">
+            <Link to="/budgets/$budgetId/reports" params={{ budgetId }}>
+              {t("nav.reports")}
+            </Link>
+          </Button>
+        }
       />
       <div className="grid gap-6">
         <RenameCard
@@ -383,6 +391,7 @@ export function BudgetSettingsPage({ budgetId }: { budgetId: string }) {
             myId={me.id}
           />
         )}
+        <BudgetAudit budgetId={budgetId} />
       </div>
     </>
   );

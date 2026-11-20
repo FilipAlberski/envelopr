@@ -1,16 +1,41 @@
 import type {
+  AccountDto,
   AddMemberInput,
+  BudgetAuditEntryDto,
   BudgetDto,
   BudgetMemberDto,
+  BudgetMonthDto,
+  BudgetReportsDto,
   BudgetRole,
+  BulkClearedInput,
+  CategoryGroupDto,
+  CreateAccountInput,
   CreateBudgetInput,
   CreateInviteInput,
+  CreateTransactionInput,
   InstanceStatusDto,
   InviteDto,
+  MonthActivityDto,
+  PayeeDto,
+  ReconcileAccountInput,
+  ReconcileResultDto,
   RegisterInput,
+  ReorderCategoryInput,
+  TransactionDto,
+  TransactionListQuery,
+  TransactionPageDto,
+  UpdateAccountInput,
+  UpdateAssignmentsInput,
+  UpdateTransactionInput,
   UserDto,
 } from "@envelopr/shared";
-import { queryOptions, useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  infiniteQueryOptions,
+  type QueryClient,
+  queryOptions,
+  useMutation,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { ApiError, api } from "./api";
 
 export const queryKeys = {
@@ -19,6 +44,15 @@ export const queryKeys = {
   budgets: ["budgets"] as const,
   budget: (id: string) => ["budgets", id] as const,
   members: (id: string) => ["budgets", id, "members"] as const,
+  accounts: (id: string) => ["budgets", id, "accounts"] as const,
+  categories: (id: string) => ["budgets", id, "categories"] as const,
+  payees: (id: string) => ["budgets", id, "payees"] as const,
+  transactions: (id: string, filters?: TransactionFilters) =>
+    filters
+      ? (["budgets", id, "transactions", filters] as const)
+      : (["budgets", id, "transactions"] as const),
+  activity: (id: string, month?: string) =>
+    month ? (["budgets", id, "activity", month] as const) : (["budgets", id, "activity"] as const),
   adminUsers: ["admin", "users"] as const,
   adminInvites: ["admin", "invites"] as const,
   invite: (token: string) => ["invite", token] as const,
@@ -61,7 +95,94 @@ export const membersQuery = (id: string) =>
     queryFn: () => api<BudgetMemberDto[]>(`/api/budgets/${id}/members`),
   });
 
+export const accountsQuery = (budgetId: string) =>
+  queryOptions({
+    queryKey: queryKeys.accounts(budgetId),
+    queryFn: () => api<AccountDto[]>(`/api/budgets/${budgetId}/accounts`),
+  });
+
+export const categoriesQuery = (budgetId: string) =>
+  queryOptions({
+    queryKey: queryKeys.categories(budgetId),
+    queryFn: () => api<CategoryGroupDto[]>(`/api/budgets/${budgetId}/categories`),
+  });
+
+export const payeesQuery = (budgetId: string) =>
+  queryOptions({
+    queryKey: queryKeys.payees(budgetId),
+    queryFn: () => api<PayeeDto[]>(`/api/budgets/${budgetId}/payees`),
+  });
+
+export const activityQuery = (budgetId: string, month: string) =>
+  queryOptions({
+    queryKey: queryKeys.activity(budgetId, month),
+    queryFn: () => api<MonthActivityDto>(`/api/budgets/${budgetId}/months/${month}/activity`),
+  });
+
+const budgetMonthsKey = (budgetId: string) => ["budgets", budgetId, "months"] as const;
+const budgetMonthPath = (budgetId: string, month: string) =>
+  `/api/budgets/${budgetId}/months/${month}`;
+
+export const budgetMonthQuery = (budgetId: string, month: string) =>
+  queryOptions({
+    queryKey: [...budgetMonthsKey(budgetId), month],
+    queryFn: () => api<BudgetMonthDto>(budgetMonthPath(budgetId, month)),
+  });
+
+export function useUpdateAssignments(budgetId: string, month: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: UpdateAssignmentsInput) =>
+      api<void>(budgetMonthPath(budgetId, month), { method: "PATCH", body }),
+    onSuccess: () => invalidateLedger(qc, budgetId),
+    onError: (error) => {
+      if (error instanceof ApiError && error.code === "assignment_conflict") {
+        return qc.invalidateQueries({ queryKey: budgetMonthsKey(budgetId) });
+      }
+    },
+  });
+}
+
+const reportKey = (budgetId: string) => ["budgets", budgetId, "reports"] as const;
+const auditKey = (budgetId: string) => ["budgets", budgetId, "audit"] as const;
+
+export const budgetReportsQuery = (budgetId: string, month: string, months: number) =>
+  queryOptions({
+    queryKey: [...reportKey(budgetId), month, months],
+    queryFn: () =>
+      api<BudgetReportsDto>(`/api/budgets/${budgetId}/reports?month=${month}&months=${months}`),
+  });
+
+export const budgetAuditQuery = (budgetId: string) =>
+  infiniteQueryOptions({
+    queryKey: auditKey(budgetId),
+    initialPageParam: "",
+    queryFn: ({ pageParam }) =>
+      api<{ entries: BudgetAuditEntryDto[]; nextCursor: string | null }>(
+        `/api/budgets/${budgetId}/audit${pageParam ? `?after=${pageParam}` : ""}`,
+      ),
+    getNextPageParam: (page) => page.nextCursor ?? undefined,
+  });
+
+export type TransactionFilters = Omit<TransactionListQuery, "limit" | "offset">;
+const PAGE_SIZE = 100;
+
+export const transactionsQuery = (budgetId: string, filters: TransactionFilters = {}) =>
+  infiniteQueryOptions({
+    queryKey: queryKeys.transactions(budgetId, filters),
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) => {
+      const params = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(pageParam) });
+      for (const [key, value] of Object.entries(filters)) {
+        if (value) params.set(key, String(value));
+      }
+      return api<TransactionPageDto>(`/api/budgets/${budgetId}/transactions?${params}`);
+    },
+    getNextPageParam: (last, pages) => (last.hasMore ? pages.length * PAGE_SIZE : undefined),
+  });
+
 export interface AdminUserDto extends UserDto {
+  twoFactorEnabled: boolean;
   createdAt: string;
 }
 
@@ -113,6 +234,7 @@ export function useRenameBudget(budgetId: string) {
       api<BudgetDto>(`/api/budgets/${budgetId}`, { method: "PATCH", body: { name } }),
     onSuccess: (budget) => {
       qc.setQueryData(queryKeys.budget(budgetId), budget);
+      void qc.invalidateQueries({ queryKey: auditKey(budgetId) });
       void qc.invalidateQueries({ queryKey: queryKeys.budgets, exact: true });
     },
   });
@@ -138,6 +260,7 @@ function useMembersMutation<TVars>(
     mutationFn: fn,
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: queryKeys.members(budgetId) });
+      void qc.invalidateQueries({ queryKey: auditKey(budgetId) });
       void qc.invalidateQueries({ queryKey: queryKeys.budget(budgetId), exact: true });
       void qc.invalidateQueries({ queryKey: queryKeys.budgets, exact: true });
     },
@@ -188,6 +311,163 @@ export function useAdminResetPassword() {
       }),
   });
 }
+
+export function useAdminDisableTwoFactor() {
+  return useMutation({
+    mutationFn: (userId: string) =>
+      api<void>(`/api/admin/users/${userId}/disable-2fa`, { method: "POST" }),
+  });
+}
+
+// --- Ledger ---------------------------------------------------------------
+
+/** Anything that changes money touches balances, registers, activity and payees. */
+export function invalidateLedger(qc: QueryClient, budgetId: string) {
+  return Promise.all([
+    qc.invalidateQueries({ queryKey: queryKeys.accounts(budgetId) }),
+    qc.invalidateQueries({ queryKey: queryKeys.transactions(budgetId) }),
+    qc.invalidateQueries({ queryKey: queryKeys.activity(budgetId) }),
+    qc.invalidateQueries({ queryKey: budgetMonthsKey(budgetId) }),
+    qc.invalidateQueries({ queryKey: reportKey(budgetId) }),
+    qc.invalidateQueries({ queryKey: auditKey(budgetId) }),
+    qc.invalidateQueries({ queryKey: queryKeys.payees(budgetId) }),
+  ]);
+}
+
+function useLedgerMutation<TVars, TResult>(
+  budgetId: string,
+  fn: (vars: TVars) => Promise<TResult>,
+) {
+  const qc = useQueryClient();
+  return useMutation({ mutationFn: fn, onSuccess: () => invalidateLedger(qc, budgetId) });
+}
+
+function useAccountMutation<TVars, TResult>(
+  budgetId: string,
+  fn: (vars: TVars) => Promise<TResult>,
+) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: () =>
+      Promise.all([
+        invalidateLedger(qc, budgetId),
+        qc.invalidateQueries({ queryKey: queryKeys.categories(budgetId) }),
+      ]),
+  });
+}
+
+export const useCreateAccount = (budgetId: string) =>
+  useAccountMutation(budgetId, (input: CreateAccountInput) =>
+    api<AccountDto>(`/api/budgets/${budgetId}/accounts`, { method: "POST", body: input }),
+  );
+
+export const useUpdateAccount = (budgetId: string) =>
+  useAccountMutation(budgetId, ({ id, ...input }: UpdateAccountInput & { id: string }) =>
+    api<AccountDto>(`/api/budgets/${budgetId}/accounts/${id}`, { method: "PATCH", body: input }),
+  );
+
+export const useDeleteAccount = (budgetId: string) =>
+  useAccountMutation(budgetId, (id: string) =>
+    api<void>(`/api/budgets/${budgetId}/accounts/${id}`, { method: "DELETE" }),
+  );
+
+export const useReconcileAccount = (budgetId: string) =>
+  useLedgerMutation(budgetId, ({ id, ...input }: ReconcileAccountInput & { id: string }) =>
+    api<ReconcileResultDto>(`/api/budgets/${budgetId}/accounts/${id}/reconcile`, {
+      method: "POST",
+      body: input,
+    }),
+  );
+
+export const useCreateTransaction = (budgetId: string) =>
+  useLedgerMutation(budgetId, (input: CreateTransactionInput) =>
+    api<TransactionDto>(`/api/budgets/${budgetId}/transactions`, { method: "POST", body: input }),
+  );
+
+export const useUpdateTransaction = (budgetId: string) =>
+  useLedgerMutation(budgetId, ({ id, ...input }: UpdateTransactionInput & { id: string }) =>
+    api<TransactionDto>(`/api/budgets/${budgetId}/transactions/${id}`, {
+      method: "PATCH",
+      body: input,
+    }),
+  );
+
+export const useBulkCleared = (budgetId: string) =>
+  useLedgerMutation(budgetId, (body: BulkClearedInput) =>
+    api<void>(`/api/budgets/${budgetId}/transactions/bulk-cleared`, { method: "POST", body }),
+  );
+
+export const useDeleteTransaction = (budgetId: string) =>
+  useLedgerMutation(budgetId, (id: string) =>
+    api<void>(`/api/budgets/${budgetId}/transactions/${id}`, { method: "DELETE" }),
+  );
+
+// --- Categories -----------------------------------------------------------
+
+function useCategoriesMutation<TVars>(
+  budgetId: string,
+  fn: (vars: TVars) => Promise<CategoryGroupDto[]>,
+) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: (groups) => {
+      qc.setQueryData(queryKeys.categories(budgetId), groups);
+      // Deleting with reassignment moves transactions between categories.
+      void qc.invalidateQueries({ queryKey: queryKeys.transactions(budgetId) });
+      void qc.invalidateQueries({ queryKey: queryKeys.activity(budgetId) });
+      void qc.invalidateQueries({ queryKey: budgetMonthsKey(budgetId) });
+      void qc.invalidateQueries({ queryKey: reportKey(budgetId) });
+      void qc.invalidateQueries({ queryKey: auditKey(budgetId) });
+    },
+  });
+}
+
+export const useCategoryMutations = (budgetId: string) => {
+  const base = `/api/budgets/${budgetId}`;
+  return {
+    reorderCategory: useCategoriesMutation(budgetId, (body: ReorderCategoryInput) =>
+      api<CategoryGroupDto[]>(`${base}/categories/reorder`, { method: "POST", body }),
+    ),
+    createGroup: useCategoriesMutation(budgetId, (name: string) =>
+      api<CategoryGroupDto[]>(`${base}/category-groups`, { method: "POST", body: { name } }),
+    ),
+    updateGroup: useCategoriesMutation(
+      budgetId,
+      ({ id, ...body }: { id: string; name?: string; hidden?: boolean; sortOrder?: number }) =>
+        api<CategoryGroupDto[]>(`${base}/category-groups/${id}`, { method: "PATCH", body }),
+    ),
+    deleteGroup: useCategoriesMutation(budgetId, (id: string) =>
+      api<CategoryGroupDto[]>(`${base}/category-groups/${id}`, { method: "DELETE" }),
+    ),
+    createCategory: useCategoriesMutation(budgetId, (body: { groupId: string; name: string }) =>
+      api<CategoryGroupDto[]>(`${base}/categories`, { method: "POST", body }),
+    ),
+    updateCategory: useCategoriesMutation(
+      budgetId,
+      ({
+        id,
+        ...body
+      }: {
+        id: string;
+        name?: string;
+        hidden?: boolean;
+        groupId?: string;
+        monthlyGoal?: number | null;
+        sortOrder?: number;
+      }) => api<CategoryGroupDto[]>(`${base}/categories/${id}`, { method: "PATCH", body }),
+    ),
+    deleteCategory: useCategoriesMutation(
+      budgetId,
+      ({ id, reassignTo }: { id: string; reassignTo: string | null }) =>
+        api<CategoryGroupDto[]>(`${base}/categories/${id}`, {
+          method: "DELETE",
+          body: { reassignTo },
+        }),
+    ),
+  };
+};
 
 export const inviteLink = (token: string) =>
   `${window.location.origin}/register?invite=${encodeURIComponent(token)}`;

@@ -14,13 +14,13 @@ export function parseMonth(value: string): { year: number; month: number } {
 }
 
 export function formatMonth(year: number, month: number): Month {
-  return `${year}-${String(month).padStart(2, "0")}` as Month;
+  return `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}` as Month;
 }
 
 export function addMonths(value: string, delta: number): Month {
   const { year, month } = parseMonth(value);
   const index = year * 12 + (month - 1) + delta;
-  return formatMonth(Math.floor(index / 12), (index % 12) + 1);
+  return formatMonth(Math.floor(index / 12), (((index % 12) + 12) % 12) + 1);
 }
 
 export function monthOf(date: Date | string): Month {

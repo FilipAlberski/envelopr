@@ -1,3 +1,4 @@
+import type { AccountType, CategorySystemKind, ClearedStatus, PayeeSystemKind } from "./finance.ts";
 import type { BudgetRole } from "./roles.ts";
 
 export interface UserDto {
@@ -5,6 +6,7 @@ export interface UserDto {
   name: string;
   email: string;
   isInstanceAdmin: boolean;
+  twoFactorEnabled?: boolean;
 }
 
 export interface BudgetDto {
@@ -44,4 +46,114 @@ export interface ApiErrorDto {
   error: string;
   message: string;
   issues?: { path: string; message: string }[];
+}
+
+export interface AccountDto {
+  id: string;
+  name: string;
+  type: AccountType;
+  onBudget: boolean;
+  closed: boolean;
+  note: string | null;
+  sortOrder: number;
+  /** All transactions. */
+  balance: number;
+  /** Cleared + reconciled transactions. */
+  clearedBalance: number;
+  unclearedBalance: number;
+  lastReconciledAt: string | null;
+  createdAt: string;
+}
+
+export interface CategoryDto {
+  id: string;
+  groupId: string;
+  name: string;
+  hidden: boolean;
+  sortOrder: number;
+  note: string | null;
+  systemKind: CategorySystemKind | null;
+  paymentAccountId: string | null;
+  monthlyGoal: number | null;
+}
+
+export interface CategoryGroupDto {
+  id: string;
+  name: string;
+  hidden: boolean;
+  sortOrder: number;
+  isSystem: boolean;
+  categories: CategoryDto[];
+}
+
+export interface PayeeDto {
+  id: string;
+  name: string;
+  systemKind: PayeeSystemKind | null;
+  /** Category of the most recent categorised transaction — used for suggestions. */
+  lastCategoryId: string | null;
+}
+
+export interface SubtransactionDto {
+  id: string;
+  categoryId: string | null;
+  amount: number;
+  memo: string | null;
+}
+
+export interface TransactionDto {
+  id: string;
+  accountId: string;
+  date: string;
+  amount: number;
+  payeeId: string | null;
+  categoryId: string | null;
+  memo: string | null;
+  cleared: ClearedStatus;
+  transferAccountId: string | null;
+  transferTransactionId: string | null;
+  subtransactions: SubtransactionDto[];
+  createdBy: { id: string; name: string } | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TransactionPageDto {
+  items: TransactionDto[];
+  hasMore: boolean;
+}
+
+export interface ReconcileResultDto {
+  account: AccountDto;
+  /** Amount of the adjustment transaction (0 when balances matched). */
+  adjustment: number;
+}
+
+export interface MonthActivityDto {
+  month: string;
+  /** Sum of categorised transactions per category (negative = spending). */
+  activity: Record<string, number>;
+  /** Number of transactions on budget accounts without a category in this month. */
+  uncategorizedCount: number;
+}
+
+export interface BudgetMonthDto {
+  readyToAssign: number;
+  assignedInFuture: number;
+  categories: Record<
+    string,
+    { assigned: number; activity: number; available: number; version: string | null }
+  >;
+}
+
+export interface BudgetReportsDto {
+  spending: { categoryId: string; name: string; amount: number }[];
+  months: { month: string; income: number; expense: number; netWorth: number }[];
+}
+
+export interface BudgetAuditEntryDto {
+  id: string;
+  action: string;
+  author: string | null;
+  createdAt: string;
 }

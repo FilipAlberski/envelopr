@@ -8,9 +8,14 @@ import type { AppDeps } from "./context.ts";
 import { createGuards } from "./guards.ts";
 import { HttpError } from "./lib/errors.ts";
 import { authHeaders, sendFetchResponse } from "./lib/http.ts";
+import { accountRoutes } from "./routes/accounts.ts";
 import { adminRoutes } from "./routes/admin.ts";
+import { budgetMonthRoutes } from "./routes/budget-months.ts";
 import { budgetRoutes } from "./routes/budgets.ts";
+import { categoryRoutes } from "./routes/categories.ts";
+import { insightsRoutes } from "./routes/insights.ts";
 import { instanceRoutes } from "./routes/instance.ts";
+import { transactionRoutes } from "./routes/transactions.ts";
 
 export async function buildApp(deps: AppDeps, options: FastifyServerOptions = {}) {
   const app = Fastify({ trustProxy: true, ...options });
@@ -81,7 +86,12 @@ export async function buildApp(deps: AppDeps, options: FastifyServerOptions = {}
 
   const routeDeps = { ...deps, guards };
   await app.register(async (scope) => instanceRoutes(scope, routeDeps));
+  await app.register(async (scope) => insightsRoutes(scope, routeDeps));
   await app.register(async (scope) => budgetRoutes(scope, routeDeps));
+  await app.register(async (scope) => accountRoutes(scope, routeDeps));
+  await app.register(async (scope) => categoryRoutes(scope, routeDeps));
+  await app.register(async (scope) => budgetMonthRoutes(scope, routeDeps));
+  await app.register(async (scope) => transactionRoutes(scope, routeDeps));
   await app.register(async (scope) => adminRoutes(scope, routeDeps));
 
   // Serve the built SPA (single container deployment).

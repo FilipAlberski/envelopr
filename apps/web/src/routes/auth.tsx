@@ -2,6 +2,7 @@ import { emailSchema, nameSchema, passwordSchema } from "@envelopr/shared";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
+import { type FormEvent, useState } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { z } from "zod";
@@ -30,9 +31,30 @@ export function LoginPage({ redirectTo }: { redirectTo?: string }) {
     defaultValues: { email: "", password: "" },
   });
 
+  const [secondFactor, setSecondFactor] = useState(false);
+  const [recovery, setRecovery] = useState(false);
+  const [code, setCode] = useState("");
+  const [pending, setPending] = useState(false);
+  const [factorError, setFactorError] = useState(false);
+
+  async function finishLogin() {
+    await qc.fetchQuery({ ...meQuery, staleTime: 0 });
+    if (redirectTo?.startsWith("/") && !redirectTo.startsWith("//") && !redirectTo.includes("\\")) {
+      await navigate({ href: redirectTo });
+    } else {
+      await navigate({ to: "/" });
+    }
+  }
+
   const onSubmit = form.handleSubmit(async ({ email, password }) => {
     try {
-      await authClient.signIn({ email, password, rememberMe: true });
+      const result = await authClient.signIn({ email, password, rememberMe: true });
+      if (result.twoFactorRedirect) {
+        form.resetField("password");
+        setSecondFactor(true);
+        return;
+      }
+      await finishLogin();
     } catch (err) {
       form.setError("root", {
         message:
@@ -40,17 +62,83 @@ export function LoginPage({ redirectTo }: { redirectTo?: string }) {
             ? t("auth.invalidCredentials")
             : errorMessage(err, t("common.error")),
       });
-      return;
-    }
-    // Fetch (not just invalidate) so the router guard sees the fresh session.
-    await qc.fetchQuery({ ...meQuery, staleTime: 0 });
-    // Only follow same-app relative redirects.
-    if (redirectTo?.startsWith("/") && !redirectTo.startsWith("//")) {
-      await navigate({ href: redirectTo });
-    } else {
-      await navigate({ to: "/" });
     }
   });
+
+  async function verify(event: FormEvent) {
+    event.preventDefault();
+    setPending(true);
+    setFactorError(false);
+    try {
+      await authClient.verifySecondFactor(code.trim(), recovery);
+      await finishLogin();
+    } catch {
+      setFactorError(true);
+    } finally {
+      setPending(false);
+    }
+  }
+
+  async function signInWithPasskey() {
+    setPending(true);
+    try {
+      const { passkeys } = await import("@/lib/security-client");
+      const result = await passkeys.signIn.passkey();
+      if (result.error) throw result.error;
+      await finishLogin();
+    } catch {
+      form.setError("root", { message: t("security.passkeyError") });
+    } finally {
+      setPending(false);
+    }
+  }
+
+  if (secondFactor) {
+    return (
+      <AuthLayout title={t("security.totp")}>
+        <form onSubmit={verify} className="grid gap-4">
+          <FormField
+            id="verify-login-code"
+            label={t(recovery ? "security.recoveryCode" : "security.code")}
+            value={code}
+            autoFocus
+            autoComplete="one-time-code"
+            inputMode={recovery ? "text" : "numeric"}
+            onChange={(event) => setCode(event.target.value)}
+            error={factorError ? t("security.invalidCode") : undefined}
+          />
+          <Button type="submit" disabled={pending || !code.trim()}>
+            {t("security.verify")}
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={pending}
+            onClick={() => {
+              setRecovery((value) => !value);
+              setCode("");
+              setFactorError(false);
+            }}
+          >
+            {t(recovery ? "security.useAuthenticator" : "security.useRecovery")}
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            disabled={pending}
+            onClick={() => {
+              setSecondFactor(false);
+              setCode("");
+              setRecovery(false);
+              setFactorError(false);
+            }}
+          >
+            {t("common.cancel")}
+          </Button>
+        </form>
+      </AuthLayout>
+    );
+  }
 
   return (
     <AuthLayout title={t("auth.loginTitle")} description={t("auth.loginSubtitle")}>
@@ -77,9 +165,19 @@ export function LoginPage({ redirectTo }: { redirectTo?: string }) {
             {form.formState.errors.root.message}
           </p>
         )}
-        <Button type="submit" disabled={form.formState.isSubmitting} className="w-full">
+        <Button type="submit" disabled={pending || form.formState.isSubmitting} className="w-full">
           {t("auth.login")}
         </Button>
+        {window.isSecureContext && typeof window.PublicKeyCredential !== "undefined" && (
+          <Button
+            type="button"
+            variant="outline"
+            disabled={pending || form.formState.isSubmitting}
+            onClick={() => void signInWithPasskey()}
+          >
+            {t("security.passkeyLogin")}
+          </Button>
+        )}
       </form>
     </AuthLayout>
   );

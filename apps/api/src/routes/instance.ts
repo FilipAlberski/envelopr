@@ -13,7 +13,13 @@ import { authHeaders, forwardCookies } from "../lib/http.ts";
 import { countUsers, createUserWithPassword } from "../lib/users.ts";
 
 export function toUserDto(u: SessionUser): UserDto {
-  return { id: u.id, name: u.name, email: u.email, isInstanceAdmin: Boolean(u.isInstanceAdmin) };
+  return {
+    id: u.id,
+    name: u.name,
+    email: u.email,
+    isInstanceAdmin: Boolean(u.isInstanceAdmin),
+    twoFactorEnabled: Boolean(u.twoFactorEnabled),
+  };
 }
 
 export async function instanceRoutes(app: FastifyInstance, deps: AppDeps & { guards: Guards }) {

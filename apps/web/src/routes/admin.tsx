@@ -1,11 +1,13 @@
 import { emailSchema, type InviteDto, passwordSchema } from "@envelopr/shared";
-import { useSuspenseQuery } from "@tanstack/react-query";
+import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
 import { Copy, KeyRound, Link2, Trash2 } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { FormField } from "@/components/form-field";
 import { PageHeader } from "@/components/page-header";
+import { ResponsiveModal } from "@/components/responsive-modal";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -26,6 +28,8 @@ import {
   adminInvitesQuery,
   adminUsersQuery,
   inviteLink,
+  meQuery,
+  useAdminDisableTwoFactor,
   useAdminResetPassword,
   useCreateInvite,
   useDeleteInvite,
@@ -88,10 +92,60 @@ function ResetPasswordDialog({ user, onClose }: { user: AdminUserDto; onClose: (
   );
 }
 
+function DisableTwoFactorDialog({ user, onClose }: { user: AdminUserDto; onClose: () => void }) {
+  const { t } = useTranslation();
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  const disable = useAdminDisableTwoFactor();
+
+  async function confirm() {
+    try {
+      const currentUserId = qc.getQueryData(meQuery.queryKey)?.id;
+      await disable.mutateAsync(user.id);
+      onClose();
+      toast.success(t("admin.twoFactorDisabled"));
+      if (user.id === currentUserId) {
+        qc.clear();
+        await navigate({ to: "/login" });
+      } else {
+        qc.setQueryData(adminUsersQuery.queryKey, (users) =>
+          users?.map((entry) =>
+            entry.id === user.id ? { ...entry, twoFactorEnabled: false } : entry,
+          ),
+        );
+        void qc.invalidateQueries({ queryKey: adminUsersQuery.queryKey });
+      }
+    } catch (err) {
+      toast.error(errorMessage(err, t("common.error")));
+    }
+  }
+
+  return (
+    <ResponsiveModal
+      open
+      onOpenChange={(open) => !open && onClose()}
+      title={t("admin.disableTwoFactorTitle", { name: user.name })}
+    >
+      <div className="grid gap-4 pb-2">
+        <p className="text-sm text-muted-foreground">{t("admin.disableTwoFactorHint")}</p>
+        <div className="flex justify-end gap-2">
+          <Button variant="ghost" onClick={onClose}>
+            {t("common.cancel")}
+          </Button>
+          <Button variant="destructive" disabled={disable.isPending} onClick={() => void confirm()}>
+            {t("admin.disableTwoFactor")}
+          </Button>
+        </div>
+      </div>
+    </ResponsiveModal>
+  );
+}
+
 function UsersCard() {
   const { t } = useTranslation();
   const { data: users } = useSuspenseQuery(adminUsersQuery);
   const [resetting, setResetting] = useState<AdminUserDto | null>(null);
+  const [disabling, setDisabling] = useState<AdminUserDto | null>(null);
   return (
     <Card>
       <CardHeader>
@@ -109,12 +163,20 @@ function UsersCard() {
                 </div>
                 <div className="truncate text-sm text-muted-foreground">{u.email}</div>
               </div>
+              {u.twoFactorEnabled && (
+                <Button variant="outline" size="sm" onClick={() => setDisabling(u)}>
+                  {t("admin.disableTwoFactor")}
+                </Button>
+              )}
               <Button variant="outline" size="sm" onClick={() => setResetting(u)}>
                 <KeyRound /> <span className="hidden sm:inline">{t("admin.resetPassword")}</span>
               </Button>
             </li>
           ))}
         </ul>
+        {disabling && (
+          <DisableTwoFactorDialog user={disabling} onClose={() => setDisabling(null)} />
+        )}
         {resetting && <ResetPasswordDialog user={resetting} onClose={() => setResetting(null)} />}
       </CardContent>
     </Card>

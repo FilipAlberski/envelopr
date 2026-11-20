@@ -7,7 +7,7 @@ import { invites, user } from "../db/schema.ts";
 import type { Guards } from "../guards.ts";
 import { audit } from "../lib/audit.ts";
 import { notFound } from "../lib/errors.ts";
-import { setUserPassword } from "../lib/users.ts";
+import { disableUserTwoFactor, setUserPassword } from "../lib/users.ts";
 
 export function generateInviteToken() {
   return randomBytes(24).toString("base64url");
@@ -35,6 +35,7 @@ export async function adminRoutes(app: FastifyInstance, deps: AppDeps & { guards
         name: user.name,
         email: user.email,
         isInstanceAdmin: user.isInstanceAdmin,
+        twoFactorEnabled: user.twoFactorEnabled,
         createdAt: user.createdAt,
       })
       .from(user)
@@ -54,6 +55,25 @@ export async function adminRoutes(app: FastifyInstance, deps: AppDeps & { guards
         action: "user.password_reset",
         entityType: "user",
         entityId: request.params.userId,
+      });
+      return reply.status(204).send();
+    },
+  );
+
+  app.post<{ Params: { userId: string } }>(
+    "/api/admin/users/:userId/disable-2fa",
+    admin,
+    async (request, reply) => {
+      const { userId } = request.params;
+      await db.transaction(async (tx) => {
+        await disableUserTwoFactor(tx, userId);
+        await audit(tx, {
+          // biome-ignore lint/style/noNonNullAssertion: guaranteed by guard
+          userId: request.user!.id,
+          action: "user.two_factor_disabled",
+          entityType: "user",
+          entityId: userId,
+        });
       });
       return reply.status(204).send();
     },

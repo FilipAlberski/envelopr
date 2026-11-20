@@ -1,0 +1,112 @@
+# Envelopr — product plan
+
+## Goal
+
+An open-source, self-hosted envelope budgeting app (zero-based, YNAB-style) for a homelab.
+Main use case: a couple sharing household money — both log in and have a shared budget with
+identical full permissions; each can also have private budgets. Manual entry first; the data
+model is ready for CSV import and, later, bank sync.
+
+## Decisions (agreed with the owner)
+
+| Area         | Decision                                                                                                                                                                                                                       |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Frontend     | React + Vite SPA (not Astro — the app is fully interactive behind login; Astro/Starlight is fine for a future docs site)                                                                                                       |
+| Backend      | Node + TypeScript, Fastify, Drizzle, Zod shared with the frontend                                                                                                                                                              |
+| Database     | PostgreSQL; embedded PGlite when `DATABASE_URL` is empty (dev, tests, tiny installs)                                                                                                                                           |
+| Auth         | better-auth inside the app, no external providers. Email + password (scrypt), 90-day sliding sessions, invite links, no SMTP. Password reset by admin (UI) or CLI. Passkeys and TOTP with recovery codes. Later: optional OIDC |
+| Currency     | One currency per budget, amounts in integer minor units                                                                                                                                                                        |
+| Deploy       | One Docker image (API serves the SPA) + compose with Postgres; multi-arch (amd64 + arm64)                                                                                                                                      |
+| License      | AGPL-3.0-or-later (confirmed)                                                                                                                                                                                                  |
+| New budget   | Starts **empty** — no category template (confirmed)                                                                                                                                                                            |
+| Credit cards | On-budget cards have a dedicated payment category. Existing debt can be funded directly in that category.                                                                                                                      |
+| Language     | Polish UI by default, English available                                                                                                                                                                                        |
+
+## Domain model
+
+- **Users**: first registered user becomes instance admin. Registration is by invite link
+  (single-use, optional email lock, 7 days) unless `ALLOW_REGISTRATION=true`.
+- **Budget members** `(budget, user, role)`: `owner` (everything incl. members/delete; a budget
+  can have several owners; the last owner is protected), `editor` (all data, no members),
+  `viewer` (read-only). Per-account permissions are out of scope for now.
+- **Accounts**: type, on-budget vs tracking (fixed at creation), closed (only at zero balance),
+  starting balance booked as a cleared inflow to Ready to Assign, reconciliation (adjustment +
+  lock cleared transactions).
+- **Categories**: groups → categories, hidden flag, sort order. System group "Inflow" with the
+  "Ready to Assign" category. Deleting a category can reassign its transactions.
+- **Payees**: created from free text, case-insensitive unique; remember the last category.
+- **Transactions**: date, amount (negative = outflow), payee, category, memo, cleared status
+  (`uncleared` / `cleared` / `reconciled`), transfers (mirrored pair), splits (subtransactions),
+  `created_by`, `source` + `import_id` (for future import de-duplication).
+- **Audit log**: who changed what — important for a shared budget.
+
+### Budget engine (phase 3 — computed, not stored)
+
+- `category_months (category_id, month, assigned)` — the only new stored data.
+- **Activity** (category, month) = sum of transactions + split lines in that category
+  (already available: `GET /api/budgets/:id/months/:month/activity`).
+- **Available** = positive available carried from the previous month + assigned + activity.
+  Negative available (cash overspending) is not carried; it reduces Ready to Assign next month.
+- **Ready to Assign** = all inflows to the Ready to Assign category up to the month
+  − all assigned across every month − cash overspending of previous months. Future
+  assignments are shown separately and future transaction activity is excluded.
+- Moving money between categories = changing assigned in two categories.
+- Implement as pure functions with thorough unit tests (scenarios from YNAB docs).
+- **3b – Credit cards**: each on-budget card has a payment category. Funded purchases
+  reserve cash for payment and transfers from budget cash accounts draw down the reserve.
+  Cash expenses take priority when a spending category is partly funded. Unfunded credit
+  spending increases debt without reducing next month's Ready to Assign. A positive card
+  balance is budget cash. Existing debt can be funded by assigning money to the payment category.
+
+## Phases
+
+- [x] **0 – Skeleton**: monorepo, Biome, Vitest, Drizzle migrations, Docker/compose, CI.
+- [x] **1 – Auth & budgets**: first admin, login, long sessions, invite links, admin/CLI password
+      reset, budgets CRUD, members and roles, permission guards.
+- [x] **2 – Accounts & transactions**: accounts, basic categories (pulled forward from phase 3),
+      payees, register (filters, search, pagination), transfers, splits, cleared + reconciliation,
+      month activity per category, quick add (FAB / `N`), undo delete.
+- [x] **3 – Budget engine**: monthly assigned amounts, Ready to Assign at the top, rollover,
+      overspending, moving money, budget grid on the overview page (inline editing with calculator,
+      Enter/Tab to next field, click Available to move money, `←/→` months). Optimistic concurrency /
+      conflict toast for two people editing.
+- [x] **3b – Credit cards.**
+- [x] **4 – UX & reports**: passkeys, TOTP, reports (spending by category, income vs expense,
+      net worth), category goals, PWA, audit log in the UI, category drag & drop, bulk actions.
+- [ ] **5 – Import/export**: CSV with column mapping (presets for Polish banks), de-dup by
+      `import_id`; JSON/CSV export and backup.
+- [ ] **6 – OIDC** (optional): Authentik / Authelia / Keycloak, link to existing account by email.
+- [ ] **7 – Automation**: bank sync via PSD2 aggregator (provider interface), scheduled
+      transactions, auto-categorisation rules, live updates (SSE).
+
+## UX / UI principles
+
+1. Adding an expense on a phone takes < 5 s (today's date, last used account, category
+   suggested from the payee).
+2. "Ready to Assign" is the most important number — always visible at the top (phase 3).
+3. Built for two: author initials on transactions/changes; later a "mine / partner's" filter.
+4. Desktop: everything by keyboard (`N` new transaction, `/` search, `←/→` months, `?` help).
+   Phone: one thumb (bottom nav: Budget · Transactions · [+] · Accounts · More; bottom sheets).
+5. Calm UI, no gamification. Undo toasts instead of "are you sure?" for reversible actions.
+
+Design: shadcn/ui + Tailwind, light/dark/system theme, amounts with `tabular-nums` formatted via
+`Intl.NumberFormat` ("1 234,56 zł"). Available colours: green > 0, grey = 0, red < 0, yellow =
+underfunded goal — never colour alone (icon/text too). WCAG AA, visible focus, reduced motion.
+
+Onboarding (empty budget): add account → create categories → first transaction (implemented as
+"Getting started"); later also invite partner and first assignment.
+
+## Verification
+
+- Unit tests for the budget engine (rollover, overspending, Ready to Assign, splits, transfers).
+- API integration tests incl. permissions (viewer can't write, non-member gets 404, editor
+  can't manage members, foreign ids rejected).
+- E2E (Playwright) couple scenario: setup → shared budget → invite → partner on phone → both
+  add transactions → both see the same data. CI runs it against real PostgreSQL.
+- Not yet verified locally (no Docker on the dev machine): the Docker image and compose — CI
+  builds the image.
+
+## Frontend performance
+
+- Route-level code splitting was pulled forward from phase 4. The production build reduced
+  startup JavaScript from about 263 KB to 175 KB gzip before loading the requested screen.

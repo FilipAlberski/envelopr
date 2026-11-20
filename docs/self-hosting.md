@@ -41,6 +41,11 @@ labels:
 If you only use it on your LAN or over Tailscale/WireGuard, plain HTTP works — but HTTPS is
 strongly recommended (session cookies are only marked `Secure` on HTTPS).
 
+Passkeys require a secure context (HTTPS or local development on localhost). Open Envelopr
+using the hostname configured in `APP_URL` because WebAuthn credentials are bound to that
+hostname. For a homelab opened at an address like `http://192.168.1.10`, configure HTTPS
+and use the matching hostname in both `APP_URL` and the browser.
+
 ## Backups
 
 Everything lives in PostgreSQL:
@@ -68,6 +73,17 @@ Database migrations run automatically on start.
 ```sh
 docker exec -it envelopr envelopr reset-password you@example.com
 ```
+
+If you lose your authenticator and recovery codes and have no usable passkey, ask an
+instance admin to open **Administration**, find your account, and confirm **Disable 2FA**.
+If there is no signed-in admin, run this on the host:
+
+```sh
+docker exec -it envelopr envelopr disable-2fa you@example.com
+```
+
+Either action clears TOTP and revokes all sessions for that account. Sign in with your
+password and re-enable 2FA in **Settings**. Reset the password separately if you also lost it.
 
 ## Embedded database (no PostgreSQL)
 

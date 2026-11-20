@@ -70,21 +70,3 @@ export function BudgetsPage() {
     </>
   );
 }
-
-export function BudgetOverviewPage({ budgetId }: { budgetId: string }) {
-  const { t } = useTranslation();
-  return (
-    <EmptyState
-      icon={Wallet}
-      title={t("budgets.overviewPlaceholderTitle")}
-      description={t("budgets.overviewPlaceholder")}
-      action={
-        <Button asChild variant="outline">
-          <Link to="/budgets/$budgetId/settings" params={{ budgetId }}>
-            <Users /> {t("budgets.manageAccess")}
-          </Link>
-        </Button>
-      }
-    />
-  );
-}

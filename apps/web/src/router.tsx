@@ -1,36 +1,34 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import {
+  createLazyRoute,
   createRootRouteWithContext,
   createRoute,
   createRouter,
   type ErrorComponentProps,
   Link,
+  lazyRouteComponent,
   Outlet,
   redirect,
 } from "@tanstack/react-router";
 import { SearchX } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { AppShell } from "@/components/app-shell";
 import { EmptyState } from "@/components/empty-state";
-import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError } from "@/lib/api";
 import {
+  accountsQuery,
   adminInvitesQuery,
   adminUsersQuery,
   budgetQuery,
   budgetsQuery,
+  categoriesQuery,
   instanceQuery,
   membersQuery,
   meQuery,
+  payeesQuery,
 } from "@/lib/queries";
-import { AdminPage } from "@/routes/admin";
-import { LoginPage, RegisterPage, SetupPage } from "@/routes/auth";
-import { BudgetSettingsPage } from "@/routes/budget-settings";
-import { BudgetOverviewPage, BudgetsPage } from "@/routes/budgets";
-import { SettingsPage } from "@/routes/settings";
 
 export interface RouterContext {
   queryClient: QueryClient;
@@ -109,10 +107,14 @@ const loginRoute = createRoute({
     redirect: typeof search.redirect === "string" ? search.redirect : undefined,
   }),
   beforeLoad: ({ context }) => guestOnly(context.queryClient),
-  component: function LoginRoute() {
-    const { redirect } = loginRoute.useSearch();
-    return <LoginPage redirectTo={redirect} />;
-  },
+}).lazy(async () => {
+  const { LoginPage } = await import("@/routes/auth");
+  return createLazyRoute("/login")({
+    component: function LoginRoute() {
+      const { redirect } = loginRoute.useSearch();
+      return <LoginPage redirectTo={redirect} />;
+    },
+  });
 });
 
 const setupRoute = createRoute({
@@ -122,7 +124,7 @@ const setupRoute = createRoute({
     const instance = await guestOnly(context.queryClient, true);
     if (!instance.needsSetup) throw redirect({ to: "/login" });
   },
-  component: SetupPage,
+  component: lazyRouteComponent(() => import("@/routes/auth"), "SetupPage"),
 });
 
 const registerRoute = createRoute({
@@ -132,10 +134,14 @@ const registerRoute = createRoute({
     invite: typeof search.invite === "string" ? search.invite : undefined,
   }),
   beforeLoad: ({ context }) => guestOnly(context.queryClient),
-  component: function RegisterRoute() {
-    const { invite } = registerRoute.useSearch();
-    return <RegisterPage invite={invite} />;
-  },
+}).lazy(async () => {
+  const { RegisterPage } = await import("@/routes/auth");
+  return createLazyRoute("/register")({
+    component: function RegisterRoute() {
+      const { invite } = registerRoute.useSearch();
+      return <RegisterPage invite={invite} />;
+    },
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -157,17 +163,21 @@ const appRoute = createRoute({
     }
     return { me };
   },
-  component: function AppLayout() {
-    const { data: me } = useSuspenseQuery(meQuery);
-    if (!me) return null;
-    return (
-      <AppShell me={me}>
-        <Outlet />
-      </AppShell>
-    );
-  },
   pendingComponent: PagePending,
   errorComponent: ErrorView,
+}).lazy(async () => {
+  const { AppShell } = await import("@/components/app-shell");
+  return createLazyRoute("/app")({
+    component: function AppLayout() {
+      const { data: me } = useSuspenseQuery(meQuery);
+      if (!me) return null;
+      return (
+        <AppShell me={me}>
+          <Outlet />
+        </AppShell>
+      );
+    },
+  });
 });
 
 /** "/" opens the last used budget, the only budget, or the budget list. */
@@ -187,7 +197,7 @@ const budgetsRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/budgets",
   loader: ({ context }) => context.queryClient.ensureQueryData(budgetsQuery),
-  component: BudgetsPage,
+  component: lazyRouteComponent(() => import("@/routes/budgets"), "BudgetsPage"),
   pendingComponent: PagePending,
 });
 
@@ -195,7 +205,14 @@ const budgetRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/budgets/$budgetId",
   loader: async ({ context, params }) => {
-    await context.queryClient.ensureQueryData(budgetQuery(params.budgetId));
+    const qc = context.queryClient;
+    // Accounts, categories and payees are needed by almost every budget screen.
+    await Promise.all([
+      qc.ensureQueryData(budgetQuery(params.budgetId)),
+      qc.ensureQueryData(accountsQuery(params.budgetId)),
+      qc.ensureQueryData(categoriesQuery(params.budgetId)),
+      qc.ensureQueryData(payeesQuery(params.budgetId)),
+    ]);
     localStorage.setItem(LAST_BUDGET_KEY, params.budgetId);
   },
   component: Outlet,
@@ -206,16 +223,66 @@ const budgetRoute = createRoute({
 const budgetIndexRoute = createRoute({
   getParentRoute: () => budgetRoute,
   path: "/",
-  component: function BudgetOverviewRoute() {
-    const { budgetId } = budgetIndexRoute.useParams();
-    const { data: budget } = useSuspenseQuery(budgetQuery(budgetId));
-    return (
-      <>
-        <PageHeader title={budget.name} />
-        <BudgetOverviewPage budgetId={budgetId} />
-      </>
-    );
-  },
+}).lazy(async () => {
+  const { BudgetOverviewPage } = await import("@/routes/budget-overview");
+  return createLazyRoute("/app/budgets/$budgetId/")({
+    component: function BudgetOverviewRoute() {
+      const { budgetId } = budgetIndexRoute.useParams();
+      return <BudgetOverviewPage budgetId={budgetId} />;
+    },
+  });
+});
+
+const transactionsRoute = createRoute({
+  getParentRoute: () => budgetRoute,
+  path: "/transactions",
+}).lazy(async () => {
+  const { TransactionsPage } = await import("@/routes/transactions");
+  return createLazyRoute("/app/budgets/$budgetId/transactions")({
+    component: function TransactionsRoute() {
+      const { budgetId } = transactionsRoute.useParams();
+      return <TransactionsPage budgetId={budgetId} />;
+    },
+  });
+});
+
+const accountsRoute = createRoute({
+  getParentRoute: () => budgetRoute,
+  path: "/accounts",
+}).lazy(async () => {
+  const { AccountsPage } = await import("@/routes/accounts");
+  return createLazyRoute("/app/budgets/$budgetId/accounts")({
+    component: function AccountsRoute() {
+      const { budgetId } = accountsRoute.useParams();
+      return <AccountsPage budgetId={budgetId} />;
+    },
+  });
+});
+
+const accountRoute = createRoute({
+  getParentRoute: () => budgetRoute,
+  path: "/accounts/$accountId",
+}).lazy(async () => {
+  const { AccountPage } = await import("@/routes/accounts");
+  return createLazyRoute("/app/budgets/$budgetId/accounts/$accountId")({
+    component: function AccountRoute() {
+      const { budgetId, accountId } = accountRoute.useParams();
+      return <AccountPage key={accountId} budgetId={budgetId} accountId={accountId} />;
+    },
+  });
+});
+
+const reportsRoute = createRoute({
+  getParentRoute: () => budgetRoute,
+  path: "/reports",
+}).lazy(async () => {
+  const { ReportsPage } = await import("@/routes/reports");
+  return createLazyRoute("/app/budgets/$budgetId/reports")({
+    component: function ReportsRoute() {
+      const { budgetId } = reportsRoute.useParams();
+      return <ReportsPage budgetId={budgetId} />;
+    },
+  });
 });
 
 const budgetSettingsRoute = createRoute({
@@ -223,16 +290,20 @@ const budgetSettingsRoute = createRoute({
   path: "/settings",
   loader: ({ context, params }) =>
     context.queryClient.ensureQueryData(membersQuery(params.budgetId)),
-  component: function BudgetSettingsRoute() {
-    const { budgetId } = budgetSettingsRoute.useParams();
-    return <BudgetSettingsPage budgetId={budgetId} />;
-  },
+}).lazy(async () => {
+  const { BudgetSettingsPage } = await import("@/routes/budget-settings");
+  return createLazyRoute("/app/budgets/$budgetId/settings")({
+    component: function BudgetSettingsRoute() {
+      const { budgetId } = budgetSettingsRoute.useParams();
+      return <BudgetSettingsPage budgetId={budgetId} />;
+    },
+  });
 });
 
 const settingsRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/settings",
-  component: SettingsPage,
+  component: lazyRouteComponent(() => import("@/routes/settings"), "SettingsPage"),
 });
 
 const adminRoute = createRoute({
@@ -247,7 +318,7 @@ const adminRoute = createRoute({
       context.queryClient.ensureQueryData(adminUsersQuery),
       context.queryClient.ensureQueryData(adminInvitesQuery),
     ]),
-  component: AdminPage,
+  component: lazyRouteComponent(() => import("@/routes/admin"), "AdminPage"),
   pendingComponent: PagePending,
 });
 
@@ -258,7 +329,14 @@ const routeTree = rootRoute.addChildren([
   appRoute.addChildren([
     indexRoute,
     budgetsRoute,
-    budgetRoute.addChildren([budgetIndexRoute, budgetSettingsRoute]),
+    budgetRoute.addChildren([
+      budgetIndexRoute,
+      transactionsRoute,
+      accountsRoute,
+      accountRoute,
+      budgetSettingsRoute,
+      reportsRoute,
+    ]),
     settingsRoute,
     adminRoute,
   ]),

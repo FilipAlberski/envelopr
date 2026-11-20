@@ -34,8 +34,15 @@ export function createGuards({ auth, db }: AppDeps) {
     return async (request) => {
       if (!request.user) request.user = await loadUser(request);
       if (!request.user) throw unauthorized();
-      const { budgetId } = request.params as { budgetId?: string };
+      const params = request.params as Record<string, string | undefined>;
+      const { budgetId } = params;
       if (!budgetId || !UUID_RE.test(budgetId)) throw notFound("Nie znaleziono budżetu");
+      // Other entity ids in the URL are UUIDs too (user ids are not) — reject garbage early.
+      for (const [key, value] of Object.entries(params)) {
+        if (key !== "userId" && key.endsWith("Id") && !UUID_RE.test(value ?? "")) {
+          throw notFound();
+        }
+      }
 
       const [row] = await db
         .select({

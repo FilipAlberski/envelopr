@@ -1,0 +1,826 @@
+import {
+  addMonths,
+  budgetPermissions,
+  type CategoryDto,
+  type CategoryGroupDto,
+  currentMonth,
+  type UpdateAssignmentsInput,
+} from "@envelopr/shared";
+import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+import {
+  Check,
+  Eye,
+  EyeOff,
+  GripVertical,
+  MoreHorizontal,
+  Pencil,
+  Plus,
+  Target,
+  Trash2,
+  TriangleAlert,
+} from "lucide-react";
+import { type DragEvent, type FormEvent, type ReactNode, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { toast } from "sonner";
+import { AccountDialog } from "@/components/account-dialog";
+import { AssignedInput, MoveMoneyDialog } from "@/components/budget-assignment";
+import { CategoryGoalDialog, GoalProgress } from "@/components/category-goal";
+import { Money } from "@/components/money";
+import { MonthSwitcher } from "@/components/month-switcher";
+import { PageHeader } from "@/components/page-header";
+import { useQuickAdd } from "@/components/quick-add";
+import { ResponsiveModal } from "@/components/responsive-modal";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { useHotkey } from "@/hooks/use-hotkey";
+import { ApiError, errorMessage } from "@/lib/api";
+import {
+  accountsQuery,
+  activityQuery,
+  budgetMonthQuery,
+  budgetQuery,
+  categoriesQuery,
+  useCategoryMutations,
+  useUpdateAssignments,
+} from "@/lib/queries";
+import { cn } from "@/lib/utils";
+
+// ---------------------------------------------------------------------------
+// Small dialogs
+// ---------------------------------------------------------------------------
+
+function NameDialog({
+  open,
+  onOpenChange,
+  title,
+  label,
+  placeholder,
+  initial = "",
+  onSubmit,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  title: string;
+  label: string;
+  placeholder?: string;
+  initial?: string;
+  onSubmit: (name: string) => Promise<unknown>;
+}) {
+  const { t } = useTranslation();
+  const [name, setName] = useState(initial);
+  const [pending, setPending] = useState(false);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!name.trim()) return;
+    setPending(true);
+    try {
+      await onSubmit(name.trim());
+      onOpenChange(false);
+      setName(initial);
+    } catch (err) {
+      toast.error(errorMessage(err, t("common.error")));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <ResponsiveModal
+      open={open}
+      onOpenChange={(next) => {
+        onOpenChange(next);
+        if (next) setName(initial);
+      }}
+      title={title}
+      className="sm:max-w-sm"
+    >
+      <form onSubmit={submit} className="grid gap-4 pb-2">
+        <div className="grid gap-1.5">
+          <Label htmlFor="name-dialog-input">{label}</Label>
+          <Input
+            id="name-dialog-input"
+            autoFocus
+            value={name}
+            maxLength={100}
+            placeholder={placeholder}
+            onChange={(e) => setName(e.target.value)}
+          />
+        </div>
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
+            {t("common.cancel")}
+          </Button>
+          <Button type="submit" disabled={pending || !name.trim()}>
+            {t("common.save")}
+          </Button>
+        </div>
+      </form>
+    </ResponsiveModal>
+  );
+}
+
+function DeleteCategoryDialog({
+  budgetId,
+  category,
+  groups,
+  onClose,
+}: {
+  budgetId: string;
+  category: CategoryDto | null;
+  groups: CategoryGroupDto[];
+  onClose: () => void;
+}) {
+  const { t } = useTranslation();
+  const { deleteCategory } = useCategoryMutations(budgetId);
+  const [target, setTarget] = useState("none");
+  const others = groups
+    .filter((g) => !g.isSystem)
+    .flatMap((g) => g.categories.map((c) => ({ ...c, groupName: g.name })))
+    .filter((c) => c.id !== category?.id && !c.paymentAccountId);
+
+  async function confirm() {
+    if (!category) return;
+    try {
+      await deleteCategory.mutateAsync({
+        id: category.id,
+        reassignTo: target === "none" ? null : target,
+      });
+      toast.success(t("categories.deleted"));
+      onClose();
+    } catch (err) {
+      toast.error(errorMessage(err, t("common.error")));
+    }
+  }
+
+  return (
+    <ResponsiveModal
+      open={category !== null}
+      onOpenChange={(open) => !open && onClose()}
+      title={t("categories.deleteCategoryTitle", { name: category?.name })}
+      className="sm:max-w-md"
+    >
+      <div className="grid gap-4 pb-2">
+        <p className="text-sm text-muted-foreground">{t("categories.deleteCategoryHint")}</p>
+        <div className="grid gap-1.5">
+          <Label htmlFor="reassign">{t("categories.reassignTo")}</Label>
+          <Select value={target} onValueChange={setTarget}>
+            <SelectTrigger id="reassign" className="w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="none">{t("categories.noReassign")}</SelectItem>
+              {others.map((c) => (
+                <SelectItem key={c.id} value={c.id}>
+                  {c.groupName} › {c.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="flex justify-end gap-2">
+          <Button variant="ghost" onClick={onClose}>
+            {t("common.cancel")}
+          </Button>
+          <Button variant="destructive" onClick={confirm} disabled={deleteCategory.isPending}>
+            {t("categories.deleteCategory")}
+          </Button>
+        </div>
+      </div>
+    </ResponsiveModal>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Getting started
+// ---------------------------------------------------------------------------
+
+function GetStarted({
+  budgetId,
+  hasAccounts,
+  hasCategories,
+  onAddGroup,
+}: {
+  budgetId: string;
+  hasAccounts: boolean;
+  hasCategories: boolean;
+  onAddGroup: () => void;
+}) {
+  const { t } = useTranslation();
+  const quickAdd = useQuickAdd();
+  const [addingAccount, setAddingAccount] = useState(false);
+  const steps: { done: boolean; label: string; action?: ReactNode }[] = [
+    {
+      done: hasAccounts,
+      label: t("getStarted.step1"),
+      action: (
+        <Button size="sm" onClick={() => setAddingAccount(true)}>
+          {t("accounts.add")}
+        </Button>
+      ),
+    },
+    {
+      done: hasCategories,
+      label: t("getStarted.step2"),
+      action: (
+        <Button size="sm" variant={hasAccounts ? "default" : "outline"} onClick={onAddGroup}>
+          {t("categories.addGroup")}
+        </Button>
+      ),
+    },
+    {
+      done: false,
+      label: t("getStarted.step3"),
+      action: hasAccounts ? (
+        <Button size="sm" variant="outline" onClick={() => quickAdd.open()}>
+          {t("transactions.add")}
+        </Button>
+      ) : undefined,
+    },
+  ];
+  return (
+    <section className="mb-6 rounded-xl border bg-card p-4">
+      <h2 className="mb-3 font-semibold">{t("getStarted.title")}</h2>
+      <ol className="grid gap-3">
+        {steps.map((step, i) => (
+          <li key={step.label} className="flex flex-wrap items-center gap-3">
+            <span
+              className={cn(
+                "flex size-7 shrink-0 items-center justify-center rounded-full border text-sm font-medium",
+                step.done && "border-primary bg-primary text-primary-foreground",
+              )}
+            >
+              {step.done ? <Check className="size-4" /> : i + 1}
+            </span>
+            <span className={cn("flex-1", step.done && "text-muted-foreground line-through")}>
+              {step.label}
+            </span>
+            {!step.done && step.action}
+          </li>
+        ))}
+      </ol>
+      <AccountDialog budgetId={budgetId} open={addingAccount} onOpenChange={setAddingAccount} />
+    </section>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Page
+// ---------------------------------------------------------------------------
+
+type Dialog =
+  | { kind: "addGroup" }
+  | { kind: "renameGroup"; group: CategoryGroupDto }
+  | { kind: "addCategory"; group: CategoryGroupDto }
+  | { kind: "renameCategory"; category: CategoryDto };
+
+export function BudgetOverviewPage({ budgetId }: { budgetId: string }) {
+  const { t } = useTranslation();
+  const { data: budget } = useSuspenseQuery(budgetQuery(budgetId));
+  const { data: groups } = useSuspenseQuery(categoriesQuery(budgetId));
+  const { data: accounts } = useSuspenseQuery(accountsQuery(budgetId));
+  const [month, setMonth] = useState(currentMonth());
+  const activity = useQuery(activityQuery(budgetId, month)).data;
+  const monthQuery = useQuery(budgetMonthQuery(budgetId, month));
+  const monthly = monthQuery.data;
+  const updateAssignments = useUpdateAssignments(budgetId, month);
+  const [moveFrom, setMoveFrom] = useState<CategoryDto | null>(null);
+  const mutations = useCategoryMutations(budgetId);
+  const [dialog, setDialog] = useState<Dialog | null>(null);
+  const [deleting, setDeleting] = useState<CategoryDto | null>(null);
+  const [goal, setGoal] = useState<CategoryDto | null>(null);
+  const [dragging, setDragging] = useState<string | null>(null);
+  const [showHidden, setShowHidden] = useState(false);
+  const { canEdit } = budgetPermissions(budget.role);
+
+  function changeMonth(delta: number) {
+    setMonth((previous) => addMonths(previous, delta));
+    setMoveFrom(null);
+  }
+  useHotkey("ArrowLeft", () => changeMonth(-1), !moveFrom && !dialog && !deleting && !goal);
+  useHotkey("ArrowRight", () => changeMonth(1), !moveFrom && !dialog && !deleting && !goal);
+
+  async function saveAssignments(changes: UpdateAssignmentsInput) {
+    try {
+      await updateAssignments.mutateAsync(changes);
+    } catch (err) {
+      toast.error(
+        err instanceof ApiError && err.code === "assignment_conflict"
+          ? t("categories.assignmentConflict")
+          : errorMessage(err, t("common.error")),
+      );
+    }
+  }
+
+  const userGroups = groups.filter((g) => !g.isSystem);
+  const hiddenCount =
+    userGroups.filter((g) => g.hidden).length +
+    userGroups.flatMap((g) => g.categories).filter((c) => c.hidden).length;
+  const visibleGroups = userGroups.filter((g) => showHidden || !g.hidden);
+  const paymentCategories = groups.flatMap((group) =>
+    group.categories.filter((category) => category.paymentAccountId),
+  );
+  const overviewGroups: CategoryGroupDto[] =
+    paymentCategories.length > 0
+      ? [
+          {
+            id: "credit-card-payments",
+            name: t("categories.cardPayments"),
+            categories: paymentCategories,
+            hidden: false,
+            sortOrder: 0,
+            isSystem: true,
+          },
+          ...visibleGroups,
+        ]
+      : visibleGroups;
+  const hasCategories = userGroups.some((g) => g.categories.length > 0);
+  const spent = (id: string) => monthly?.categories[id]?.activity ?? 0;
+  const moveCategories = overviewGroups.flatMap((group) =>
+    group.categories.filter((category) => showHidden || !category.hidden),
+  );
+
+  const run = (promise: Promise<unknown>, message?: string) =>
+    promise
+      .then(() => message && toast.success(message))
+      .catch((err) => toast.error(errorMessage(err, t("common.error"))));
+
+  function reorder(categoryId: string, groupId: string, beforeId: string | null) {
+    if (categoryId === beforeId || mutations.reorderCategory.isPending) return;
+    void run(mutations.reorderCategory.mutateAsync({ categoryId, groupId, beforeId }));
+  }
+
+  function dragOver(event: DragEvent) {
+    if (!dragging || mutations.reorderCategory.isPending) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+  }
+
+  function drop(event: DragEvent, groupId: string, beforeId: string | null) {
+    if (!dragging) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setDragging(null);
+    reorder(dragging, groupId, beforeId);
+  }
+
+  return (
+    <>
+      <PageHeader
+        title={budget.name}
+        actions={<MonthSwitcher month={month} onChange={changeMonth} />}
+      />
+
+      <section className="mb-4 rounded-xl border bg-card px-4 py-3">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="font-semibold">{t("ledger.readyToAssign")}</h2>
+          {monthly ? (
+            <Money
+              budgetId={budgetId}
+              value={monthly.readyToAssign}
+              className={cn("font-semibold", monthly.readyToAssign < 0 && "text-destructive")}
+            />
+          ) : monthQuery.isError ? (
+            <Button variant="outline" size="sm" onClick={() => void monthQuery.refetch()}>
+              {t("common.retry")}
+            </Button>
+          ) : (
+            <span role="status">{t("categories.loadingBudget")}</span>
+          )}
+        </div>
+        {monthly && monthly.assignedInFuture !== 0 && (
+          <p className="mt-1 text-sm text-muted-foreground">
+            {t("ledger.assignedInFuture")}{" "}
+            <Money budgetId={budgetId} value={monthly.assignedInFuture} colored={false} />
+          </p>
+        )}
+      </section>
+
+      {canEdit && (accounts.length === 0 || !hasCategories) && (
+        <GetStarted
+          budgetId={budgetId}
+          hasAccounts={accounts.length > 0}
+          hasCategories={hasCategories}
+          onAddGroup={() => setDialog({ kind: "addGroup" })}
+        />
+      )}
+
+      {activity && activity.uncategorizedCount > 0 && (
+        <Link
+          to="/budgets/$budgetId/transactions"
+          params={{ budgetId }}
+          className="mb-4 flex items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-700 hover:bg-amber-500/15 dark:text-amber-300"
+        >
+          <TriangleAlert className="size-4 shrink-0" aria-hidden="true" />
+          {t("categories.uncategorized", { count: activity.uncategorizedCount })}
+        </Link>
+      )}
+
+      <div className="grid gap-4">
+        {overviewGroups.map((group) => {
+          const categories = group.categories.filter((c) => showHidden || !c.hidden);
+          const activityLabel = t(
+            group.isSystem ? "categories.paymentActivity" : "categories.activity",
+          );
+          const total = group.categories.reduce((s, c) => s + spent(c.id), 0);
+          return (
+            <section
+              key={group.id}
+              className={cn(
+                "overflow-hidden rounded-xl border bg-card",
+                group.hidden && "opacity-60",
+              )}
+            >
+              {/* biome-ignore lint/a11y/noStaticElementInteractions: the drop target has an equivalent keyboard command in each category menu */}
+              <header
+                className="flex items-center gap-2 bg-muted/50 px-4 py-2"
+                onDragOver={!group.isSystem && canEdit ? dragOver : undefined}
+                onDrop={
+                  !group.isSystem && canEdit ? (event) => drop(event, group.id, null) : undefined
+                }
+              >
+                <h2
+                  className={cn(
+                    "min-w-0 flex-1 text-sm font-semibold",
+                    group.isSystem ? "break-words" : "truncate",
+                  )}
+                >
+                  {group.name}
+                </h2>
+                <span className="text-xs text-muted-foreground">{activityLabel}</span>
+                <Money
+                  budgetId={budgetId}
+                  value={total}
+                  className="w-28 text-right text-sm font-medium"
+                />
+                {canEdit && !group.isSystem && (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="size-7"
+                        aria-label={group.name}
+                      >
+                        <MoreHorizontal />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      <DropdownMenuItem onSelect={() => setDialog({ kind: "addCategory", group })}>
+                        <Plus /> {t("categories.addCategory")}
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => setDialog({ kind: "renameGroup", group })}>
+                        <Pencil /> {t("categories.rename")}
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        onSelect={() =>
+                          run(
+                            mutations.updateGroup.mutateAsync({
+                              id: group.id,
+                              hidden: !group.hidden,
+                            }),
+                          )
+                        }
+                      >
+                        {group.hidden ? <Eye /> : <EyeOff />}
+                        {group.hidden ? t("categories.show") : t("categories.hide")}
+                      </DropdownMenuItem>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem
+                        className="text-destructive focus:text-destructive"
+                        onSelect={() =>
+                          run(mutations.deleteGroup.mutateAsync(group.id), t("categories.deleted"))
+                        }
+                      >
+                        <Trash2 /> {t("categories.deleteGroup")}
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                )}
+              </header>
+              <div className="grid grid-cols-[minmax(0,1.4fr)_repeat(3,minmax(0,1fr))_1.75rem] items-center gap-1 px-2 py-1 text-right text-xs text-muted-foreground sm:grid-cols-[minmax(0,1fr)_repeat(3,minmax(0,6.5rem))_1.75rem] sm:gap-2 sm:px-4">
+                <span />
+                <span>{t("categories.assigned")}</span>
+                <span>{activityLabel}</span>
+                <span>{t("categories.available")}</span>
+              </div>
+              <ul className="divide-y">
+                {categories.map((category, index) => {
+                  const categoryMonth = monthly?.categories[category.id];
+                  return (
+                    <li
+                      key={`${month}:${category.id}`}
+                      onDragOver={!group.isSystem && canEdit ? dragOver : undefined}
+                      onDrop={
+                        !group.isSystem && canEdit
+                          ? (event) => drop(event, group.id, category.id)
+                          : undefined
+                      }
+                      className={cn(
+                        "grid grid-cols-[minmax(0,1.4fr)_repeat(3,minmax(0,1fr))_1.75rem] items-center gap-1 px-2 py-2 text-xs sm:grid-cols-[minmax(0,1fr)_repeat(3,minmax(0,6.5rem))_1.75rem] sm:gap-2 sm:px-4 sm:text-sm",
+                        (category.hidden || dragging === category.id) && "opacity-60",
+                      )}
+                    >
+                      <span className="flex min-w-0 items-center gap-1">
+                        {canEdit && !group.isSystem && (
+                          <span
+                            aria-hidden="true"
+                            draggable
+                            onDragStart={(event) => {
+                              setDragging(category.id);
+                              event.dataTransfer.setData("text/plain", category.id);
+                              event.dataTransfer.effectAllowed = "move";
+                            }}
+                            onDragEnd={() => setDragging(null)}
+                            className="hidden cursor-grab p-0.5 md:block"
+                            data-category-drag={category.id}
+                          >
+                            <GripVertical className="size-3.5 text-muted-foreground" />
+                          </span>
+                        )}
+                        <span className="truncate" title={category.name}>
+                          {category.name}
+                        </span>
+                        {category.hidden && (
+                          <span className="ml-2 text-xs text-muted-foreground">
+                            ({t("categories.hiddenBadge")})
+                          </span>
+                        )}
+                      </span>
+                      {categoryMonth ? (
+                        canEdit ? (
+                          <AssignedInput
+                            category={category}
+                            value={categoryMonth}
+                            currency={budget.currency}
+                            save={saveAssignments}
+                          />
+                        ) : (
+                          <Money
+                            budgetId={budgetId}
+                            value={categoryMonth.assigned}
+                            className="text-right"
+                          />
+                        )
+                      ) : (
+                        <span />
+                      )}
+                      <Money
+                        budgetId={budgetId}
+                        value={spent(category.id)}
+                        className="text-right"
+                      />
+                      {categoryMonth ? (
+                        canEdit && categoryMonth.available > 0 && moveCategories.length > 1 ? (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="justify-end px-0 text-xs sm:text-sm"
+                            aria-label={`${t("categories.move")} · ${category.name}`}
+                            onClick={() => setMoveFrom(category)}
+                          >
+                            <Money budgetId={budgetId} value={categoryMonth.available} />
+                          </Button>
+                        ) : (
+                          <Money
+                            budgetId={budgetId}
+                            value={categoryMonth.available}
+                            className={cn(
+                              "text-right",
+                              categoryMonth.available < 0 && "text-destructive",
+                            )}
+                          />
+                        )
+                      ) : (
+                        <span />
+                      )}
+                      {canEdit && !group.isSystem && (
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="size-7"
+                              aria-label={category.name}
+                            >
+                              <MoreHorizontal />
+                            </Button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end">
+                            <DropdownMenuItem
+                              onSelect={() => setDialog({ kind: "renameCategory", category })}
+                            >
+                              <Pencil /> {t("categories.rename")}
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                              onSelect={() =>
+                                run(
+                                  mutations.updateCategory.mutateAsync({
+                                    id: category.id,
+                                    hidden: !category.hidden,
+                                  }),
+                                )
+                              }
+                            >
+                              {category.hidden ? <Eye /> : <EyeOff />}
+                              {category.hidden ? t("categories.show") : t("categories.hide")}
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onSelect={() => setGoal(category)}>
+                              <Target /> {t("goals.title")}
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                              disabled={index === 0}
+                              onSelect={() =>
+                                reorder(category.id, group.id, categories[index - 1]?.id ?? null)
+                              }
+                            >
+                              {t("goals.moveUp")}
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                              disabled={index === categories.length - 1}
+                              onSelect={() =>
+                                reorder(category.id, group.id, categories[index + 2]?.id ?? null)
+                              }
+                            >
+                              {t("goals.moveDown")}
+                            </DropdownMenuItem>
+                            {userGroups.length > 1 && (
+                              <DropdownMenuSub>
+                                <DropdownMenuSubTrigger>
+                                  {t("goals.moveToGroup")}
+                                </DropdownMenuSubTrigger>
+                                <DropdownMenuSubContent>
+                                  {userGroups
+                                    .filter((other) => other.id !== group.id)
+                                    .map((other) => (
+                                      <DropdownMenuItem
+                                        key={other.id}
+                                        onSelect={() => reorder(category.id, other.id, null)}
+                                      >
+                                        {other.name}
+                                      </DropdownMenuItem>
+                                    ))}
+                                </DropdownMenuSubContent>
+                              </DropdownMenuSub>
+                            )}
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem
+                              className="text-destructive focus:text-destructive"
+                              onSelect={() => setDeleting(category)}
+                            >
+                              <Trash2 /> {t("categories.deleteCategory")}
+                            </DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      )}
+                      {category.monthlyGoal && categoryMonth && (
+                        <GoalProgress
+                          budgetId={budgetId}
+                          goal={category.monthlyGoal}
+                          assigned={categoryMonth.assigned}
+                        />
+                      )}
+                    </li>
+                  );
+                })}
+                {canEdit && !group.isSystem && (
+                  <li>
+                    <button
+                      type="button"
+                      className="flex w-full items-center gap-2 px-4 py-2 text-left text-sm text-muted-foreground hover:bg-muted/50"
+                      onClick={() => setDialog({ kind: "addCategory", group })}
+                    >
+                      <Plus className="size-4" /> {t("categories.addCategory")}
+                    </button>
+                  </li>
+                )}
+              </ul>
+            </section>
+          );
+        })}
+
+        <div className="flex flex-wrap gap-2">
+          {canEdit && userGroups.length > 0 && (
+            <Button variant="outline" onClick={() => setDialog({ kind: "addGroup" })}>
+              <Plus /> {t("categories.addGroup")}
+            </Button>
+          )}
+          {hiddenCount > 0 && (
+            <Button variant="ghost" onClick={() => setShowHidden((v) => !v)}>
+              {showHidden
+                ? t("categories.hideHidden")
+                : t("categories.showHidden", { count: hiddenCount })}
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {moveFrom && monthly && (
+        <MoveMoneyDialog
+          budgetId={budgetId}
+          source={moveFrom}
+          categories={moveCategories}
+          month={monthly}
+          currency={budget.currency}
+          save={saveAssignments}
+          onClose={() => setMoveFrom(null)}
+        />
+      )}
+
+      {goal && (
+        <CategoryGoalDialog
+          key={goal.id}
+          category={goal}
+          currency={budget.currency}
+          onClose={() => setGoal(null)}
+          onApply={async (monthlyGoal) => {
+            try {
+              await mutations.updateCategory.mutateAsync({ id: goal.id, monthlyGoal });
+              setGoal(null);
+            } catch (err) {
+              toast.error(errorMessage(err, t("common.error")));
+            }
+          }}
+        />
+      )}
+
+      <NameDialog
+        open={dialog?.kind === "addGroup"}
+        onOpenChange={(open) => !open && setDialog(null)}
+        title={t("categories.addGroup")}
+        label={t("categories.groupName")}
+        placeholder={t("categories.groupPlaceholder")}
+        onSubmit={(name) => mutations.createGroup.mutateAsync(name)}
+      />
+      <NameDialog
+        key={dialog?.kind === "renameGroup" ? dialog.group.id : "rename-group"}
+        open={dialog?.kind === "renameGroup"}
+        onOpenChange={(open) => !open && setDialog(null)}
+        title={t("categories.rename")}
+        label={t("categories.groupName")}
+        initial={dialog?.kind === "renameGroup" ? dialog.group.name : ""}
+        onSubmit={(name) =>
+          dialog?.kind === "renameGroup"
+            ? mutations.updateGroup.mutateAsync({ id: dialog.group.id, name })
+            : Promise.resolve()
+        }
+      />
+      <NameDialog
+        key={dialog?.kind === "addCategory" ? `add-${dialog.group.id}` : "add-category"}
+        open={dialog?.kind === "addCategory"}
+        onOpenChange={(open) => !open && setDialog(null)}
+        title={
+          dialog?.kind === "addCategory"
+            ? `${t("categories.addCategory")} · ${dialog.group.name}`
+            : t("categories.addCategory")
+        }
+        label={t("categories.categoryName")}
+        placeholder={t("categories.categoryPlaceholder")}
+        onSubmit={(name) =>
+          dialog?.kind === "addCategory"
+            ? mutations.createCategory.mutateAsync({ groupId: dialog.group.id, name })
+            : Promise.resolve()
+        }
+      />
+      <NameDialog
+        key={dialog?.kind === "renameCategory" ? dialog.category.id : "rename-category"}
+        open={dialog?.kind === "renameCategory"}
+        onOpenChange={(open) => !open && setDialog(null)}
+        title={t("categories.rename")}
+        label={t("categories.categoryName")}
+        initial={dialog?.kind === "renameCategory" ? dialog.category.name : ""}
+        onSubmit={(name) =>
+          dialog?.kind === "renameCategory"
+            ? mutations.updateCategory.mutateAsync({ id: dialog.category.id, name })
+            : Promise.resolve()
+        }
+      />
+      <DeleteCategoryDialog
+        key={deleting?.id ?? "none"}
+        budgetId={budgetId}
+        category={deleting}
+        groups={groups}
+        onClose={() => setDeleting(null)}
+      />
+    </>
+  );
+}

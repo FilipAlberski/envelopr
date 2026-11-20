@@ -1,0 +1,734 @@
+import type {
+  AccountDto,
+  BudgetAuditEntryDto,
+  BudgetMonthDto,
+  BudgetReportsDto,
+  CategoryGroupDto,
+  MonthActivityDto,
+  PayeeDto,
+  TransactionDto,
+  TransactionPageDto,
+} from "@envelopr/shared";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createTestApp, type TestApp } from "./helpers.ts";
+
+let t: TestApp;
+let cookie: string;
+let budgetId: string;
+
+beforeEach(async () => {
+  t = await createTestApp();
+  ({ cookie } = await t.register("Filip", "filip@example.com"));
+  const res = await t.request({
+    method: "POST",
+    url: "/api/budgets",
+    cookie,
+    payload: { name: "Wspólny" },
+  });
+  budgetId = res.json().id;
+});
+afterEach(() => t.close());
+
+async function call<T>(method: string, path: string, payload?: unknown, as = cookie) {
+  const res = await t.request({
+    method: method as "GET",
+    url: `/api/budgets/${budgetId}${path}`,
+    cookie: as,
+    payload: payload as object,
+  });
+  return { status: res.statusCode, body: (res.body ? res.json() : undefined) as T };
+}
+
+async function ok<T>(method: string, path: string, payload?: unknown): Promise<T> {
+  const res = await call<T>(method, path, payload);
+  if (res.status >= 300)
+    throw new Error(`${method} ${path} → ${res.status} ${JSON.stringify(res.body)}`);
+  return res.body;
+}
+
+const createAccount = (payload: Record<string, unknown>) =>
+  ok<AccountDto>("POST", "/accounts", { type: "checking", ...payload });
+
+const getAccount = (id: string) => ok<AccountDto>("GET", `/accounts/${id}`);
+
+async function createCategory(groupName: string, name: string) {
+  let groups = await ok<CategoryGroupDto[]>("POST", "/category-groups", { name: groupName });
+  const group = groups.find((g) => g.name === groupName);
+  groups = await ok<CategoryGroupDto[]>("POST", "/categories", { groupId: group?.id, name });
+  const category = groups.flatMap((g) => g.categories).find((c) => c.name === name);
+  if (!category) throw new Error("category not created");
+  return category.id;
+}
+
+const addTx = (payload: Record<string, unknown>) =>
+  ok<TransactionDto>("POST", "/transactions", { date: "2026-11-10", ...payload });
+
+describe("categories", () => {
+  it("every budget starts with the system Ready to Assign category only", async () => {
+    const groups = await ok<CategoryGroupDto[]>("GET", "/categories");
+    expect(groups).toHaveLength(1);
+    expect(groups[0]).toMatchObject({ isSystem: true });
+    expect(groups[0]?.categories).toEqual([expect.objectContaining({ systemKind: "inflow" })]);
+
+    const inflowId = groups[0]?.categories[0]?.id;
+    expect((await call("DELETE", `/categories/${inflowId}`)).status).toBe(400);
+    expect((await call("PATCH", `/categories/${inflowId}`, { name: "x" })).status).toBe(400);
+    expect((await call("DELETE", `/category-groups/${groups[0]?.id}`)).status).toBe(400);
+  });
+
+  it("creates, renames, hides and deletes categories (with reassignment)", async () => {
+    const food = await createCategory("Codzienne", "Jedzenie");
+    const groups = await ok<CategoryGroupDto[]>("GET", "/categories");
+    const groupId = groups.find((g) => g.name === "Codzienne")?.id;
+    const after = await ok<CategoryGroupDto[]>("POST", "/categories", { groupId, name: "Chemia" });
+    const chem = after.flatMap((g) => g.categories).find((c) => c.name === "Chemia")?.id;
+
+    await ok("PATCH", `/categories/${food}`, { name: "Spożywcze", hidden: true });
+    const account = await createAccount({ name: "Konto" });
+    const tx = await addTx({ accountId: account.id, amount: -5000, categoryId: chem });
+
+    // A non-empty group can't be removed.
+    expect((await call("DELETE", `/category-groups/${groupId}`)).status).toBe(409);
+
+    await ok("DELETE", `/categories/${chem}`, { reassignTo: food });
+    const moved = await ok<TransactionDto>("GET", `/transactions/${tx.id}`);
+    expect(moved.categoryId).toBe(food);
+
+    const final = await ok<CategoryGroupDto[]>("GET", "/categories");
+    expect(final.find((g) => g.id === groupId)?.categories).toEqual([
+      expect.objectContaining({ id: food, name: "Spożywcze", hidden: true }),
+    ]);
+  });
+});
+
+describe("accounts", () => {
+  it("books the opening balance as a cleared Ready to Assign inflow", async () => {
+    const account = await createAccount({ name: "mBank", startingBalance: 1_234_56 });
+    expect(account).toMatchObject({
+      onBudget: true,
+      balance: 1_234_56,
+      clearedBalance: 1_234_56,
+      unclearedBalance: 0,
+    });
+    const page = await ok<TransactionPageDto>("GET", `/transactions?accountId=${account.id}`);
+    const [opening] = page.items;
+    const payees = await ok<PayeeDto[]>("GET", "/payees");
+    const groups = await ok<CategoryGroupDto[]>("GET", "/categories");
+    expect(opening?.categoryId).toBe(groups[0]?.categories[0]?.id);
+    expect(payees.find((p) => p.id === opening?.payeeId)?.systemKind).toBe("starting_balance");
+  });
+
+  it("tracking accounts (loans, investments) have no categories", async () => {
+    const loan = await createAccount({
+      name: "Kredyt",
+      type: "loan",
+      startingBalance: -100_000_00,
+    });
+    expect(loan.onBudget).toBe(false);
+    const page = await ok<TransactionPageDto>("GET", `/transactions?accountId=${loan.id}`);
+    expect(page.items[0]?.categoryId).toBeNull();
+
+    const food = await createCategory("Codzienne", "Jedzenie");
+    const res = await call("POST", "/transactions", {
+      accountId: loan.id,
+      date: "2026-11-10",
+      amount: -100,
+      categoryId: food,
+    });
+    expect(res.status).toBe(400);
+  });
+
+  it("can only be closed at zero balance and can't be deleted with transfers", async () => {
+    const a = await createAccount({ name: "A", startingBalance: 500 });
+    const b = await createAccount({ name: "B" });
+    expect((await call("PATCH", `/accounts/${a.id}`, { closed: true })).status).toBe(400);
+
+    await addTx({ accountId: a.id, amount: -500, transferAccountId: b.id });
+    const closed = await ok<AccountDto>("PATCH", `/accounts/${a.id}`, { closed: true });
+    expect(closed.closed).toBe(true);
+    // No new transactions on a closed account.
+    expect(
+      (await call("POST", "/transactions", { accountId: a.id, date: "2026-11-11", amount: 1 }))
+        .status,
+    ).toBe(400);
+
+    expect((await call("DELETE", `/accounts/${b.id}`)).status).toBe(409);
+    const c = await createAccount({ name: "C", startingBalance: 100 });
+    expect((await call("DELETE", `/accounts/${c.id}`)).status).toBe(204);
+    expect((await call("GET", `/accounts/${c.id}`)).status).toBe(404);
+  });
+});
+
+describe("transactions", () => {
+  it("creates payees by name (case-insensitive) and remembers their category", async () => {
+    const account = await createAccount({ name: "Konto" });
+    const food = await createCategory("Codzienne", "Jedzenie");
+    const first = await addTx({
+      accountId: account.id,
+      amount: -45_99,
+      payeeName: "Biedronka",
+      categoryId: food,
+      memo: "zakupy",
+    });
+    const second = await addTx({ accountId: account.id, amount: -12_00, payeeName: "biedronka" });
+    expect(second.payeeId).toBe(first.payeeId);
+    expect(first.createdBy?.name).toBe("Filip");
+
+    const payees = await ok<PayeeDto[]>("GET", "/payees");
+    expect(payees.find((p) => p.id === first.payeeId)).toMatchObject({
+      name: "Biedronka",
+      lastCategoryId: food,
+    });
+    expect((await getAccount(account.id)).balance).toBe(-57_99);
+  });
+
+  it("keeps both sides of a transfer in sync", async () => {
+    const checking = await createAccount({ name: "ROR", startingBalance: 10_000_00 });
+    const savings = await createAccount({ name: "Oszczędności", type: "savings" });
+    const food = await createCategory("Codzienne", "Jedzenie");
+
+    // On-budget ↔ on-budget transfers never carry a category.
+    expect(
+      (
+        await call("POST", "/transactions", {
+          accountId: checking.id,
+          date: "2026-11-10",
+          amount: -100,
+          transferAccountId: savings.id,
+          categoryId: food,
+        })
+      ).status,
+    ).toBe(400);
+
+    const out = await addTx({
+      accountId: checking.id,
+      amount: -2_000_00,
+      transferAccountId: savings.id,
+    });
+    expect(out.transferTransactionId).toBeTruthy();
+    const mirror = await ok<TransactionDto>("GET", `/transactions/${out.transferTransactionId}`);
+    expect(mirror).toMatchObject({
+      accountId: savings.id,
+      amount: 2_000_00,
+      transferAccountId: checking.id,
+      transferTransactionId: out.id,
+    });
+
+    // Editing the mirrored side updates the original.
+    await ok("PATCH", `/transactions/${mirror.id}`, { amount: 2_500_00, date: "2026-11-12" });
+    const updated = await ok<TransactionDto>("GET", `/transactions/${out.id}`);
+    expect(updated).toMatchObject({ amount: -2_500_00, date: "2026-11-12" });
+    expect((await getAccount(checking.id)).balance).toBe(7_500_00);
+    expect((await getAccount(savings.id)).balance).toBe(2_500_00);
+
+    // Turning the transfer into a normal expense removes the mirror.
+    await ok("PATCH", `/transactions/${out.id}`, { transferAccountId: null, categoryId: food });
+    expect((await call("GET", `/transactions/${mirror.id}`)).status).toBe(404);
+    expect((await getAccount(savings.id)).balance).toBe(0);
+
+    // And back to a transfer; deleting one side deletes both.
+    const again = await ok<TransactionDto>("PATCH", `/transactions/${out.id}`, {
+      transferAccountId: savings.id,
+      categoryId: null,
+    });
+    expect((await getAccount(savings.id)).balance).toBe(2_500_00);
+    await ok("DELETE", `/transactions/${again.transferTransactionId}`);
+    expect((await call("GET", `/transactions/${out.id}`)).status).toBe(404);
+    expect((await getAccount(checking.id)).balance).toBe(10_000_00);
+  });
+
+  it("budget → tracking transfers carry the category on the budget side", async () => {
+    const checking = await createAccount({ name: "ROR", startingBalance: 5_000_00 });
+    const loan = await createAccount({ name: "Kredyt", type: "loan", startingBalance: -50_000_00 });
+    const mortgage = await createCategory("Stałe", "Rata kredytu");
+    const payment = await addTx({
+      accountId: checking.id,
+      amount: -1_500_00,
+      transferAccountId: loan.id,
+      categoryId: mortgage,
+    });
+    expect(payment.categoryId).toBe(mortgage);
+    const mirror = await ok<TransactionDto>(
+      "GET",
+      `/transactions/${payment.transferTransactionId}`,
+    );
+    expect(mirror.categoryId).toBeNull();
+    expect((await getAccount(loan.id)).balance).toBe(-48_500_00);
+
+    const activity = await ok<MonthActivityDto>("GET", "/months/2026-11/activity");
+    expect(activity.activity[mortgage]).toBe(-1_500_00);
+  });
+
+  it("splits one payment across categories", async () => {
+    const account = await createAccount({ name: "Konto" });
+    const food = await createCategory("Codzienne", "Jedzenie");
+    const home = await createCategory("Dom", "Chemia");
+    const bad = await call("POST", "/transactions", {
+      accountId: account.id,
+      date: "2026-11-10",
+      amount: -100_00,
+      subtransactions: [
+        { categoryId: food, amount: -70_00 },
+        { categoryId: home, amount: -20_00 },
+      ],
+    });
+    expect(bad.status).toBe(400);
+
+    const split = await addTx({
+      accountId: account.id,
+      amount: -100_00,
+      payeeName: "Lidl",
+      subtransactions: [
+        { categoryId: food, amount: -70_00, memo: "jedzenie" },
+        { categoryId: home, amount: -30_00 },
+      ],
+    });
+    expect(split.categoryId).toBeNull();
+    expect(split.subtransactions.map((s) => s.amount)).toEqual([-70_00, -30_00]);
+
+    const activity = await ok<MonthActivityDto>("GET", "/months/2026-11/activity");
+    expect(activity.activity).toMatchObject({ [food]: -70_00, [home]: -30_00 });
+    expect(activity.uncategorizedCount).toBe(0);
+
+    const byCategory = await ok<TransactionPageDto>("GET", `/transactions?categoryId=${home}`);
+    expect(byCategory.items.map((i) => i.id)).toEqual([split.id]);
+
+    // Changing the amount alone must keep the split consistent.
+    expect((await call("PATCH", `/transactions/${split.id}`, { amount: -90_00 })).status).toBe(400);
+    const unsplit = await ok<TransactionDto>("PATCH", `/transactions/${split.id}`, {
+      amount: -90_00,
+      subtransactions: [],
+      categoryId: food,
+    });
+    expect(unsplit.subtransactions).toEqual([]);
+    expect(unsplit.categoryId).toBe(food);
+  });
+
+  it("filters, searches and paginates the register", async () => {
+    const account = await createAccount({ name: "Konto" });
+    for (let day = 1; day <= 5; day++) {
+      await addTx({
+        accountId: account.id,
+        date: `2026-11-0${day}`,
+        amount: -day * 100,
+        payeeName: day % 2 ? "Żabka" : "Orlen",
+        memo: day === 3 ? "hot-dog 100%" : null,
+      });
+    }
+    const first = await ok<TransactionPageDto>("GET", "/transactions?limit=2");
+    expect(first.items.map((i) => i.date)).toEqual(["2026-11-05", "2026-11-04"]);
+    expect(first.hasMore).toBe(true);
+    const last = await ok<TransactionPageDto>("GET", "/transactions?limit=2&offset=4");
+    expect(last.hasMore).toBe(false);
+
+    expect((await ok<TransactionPageDto>("GET", "/transactions?q=orlen")).items).toHaveLength(2);
+    expect((await ok<TransactionPageDto>("GET", "/transactions?q=100%25")).items).toHaveLength(1);
+    const range = await ok<TransactionPageDto>(
+      "GET",
+      "/transactions?from=2026-11-02&to=2026-11-03",
+    );
+    expect(range.items).toHaveLength(2);
+  });
+
+  it("reconciles the cleared balance with an adjustment", async () => {
+    const account = await createAccount({ name: "Konto", startingBalance: 1_000_00 });
+    const a = await addTx({ accountId: account.id, amount: -100_00, cleared: "cleared" });
+    await addTx({ accountId: account.id, amount: -50_00 });
+    expect(await getAccount(account.id)).toMatchObject({
+      balance: 850_00,
+      clearedBalance: 900_00,
+      unclearedBalance: -50_00,
+    });
+
+    const result = await ok<{ account: AccountDto; adjustment: number }>(
+      "POST",
+      `/accounts/${account.id}/reconcile`,
+      { balance: 895_00 },
+    );
+    expect(result.adjustment).toBe(-5_00);
+    expect(result.account).toMatchObject({ clearedBalance: 895_00, balance: 845_00 });
+    expect(result.account.lastReconciledAt).toBeTruthy();
+    expect((await ok<TransactionDto>("GET", `/transactions/${a.id}`)).cleared).toBe("reconciled");
+  });
+});
+
+describe("permissions", () => {
+  it("viewers read, editors write, outsiders see nothing", async () => {
+    const token = await t.invite(cookie);
+    const ola = await t.register("Ola", "ola@example.com", { inviteToken: token });
+    const token2 = await t.invite(cookie);
+    const outsider = await t.register("Obcy", "obcy@example.com", { inviteToken: token2 });
+    await ok("POST", "/members", { email: "ola@example.com", role: "viewer" });
+
+    const categoryId = await createCategory("Codzienne", "Jedzenie");
+    const month = "/months/2026-11";
+    expect((await call("GET", month, undefined, ola.cookie)).status).toBe(200);
+    expect(
+      (await call("PATCH", month, [{ categoryId, assigned: 100, version: null }], ola.cookie))
+        .status,
+    ).toBe(403);
+    expect((await call("GET", month, undefined, outsider.cookie)).status).toBe(404);
+    const account = await createAccount({ name: "Konto", startingBalance: 100 });
+    expect((await call("GET", "/accounts", undefined, ola.cookie)).status).toBe(200);
+    const write = await call(
+      "POST",
+      "/transactions",
+      { accountId: account.id, date: "2026-11-10", amount: -1 },
+      ola.cookie,
+    );
+    expect(write.status).toBe(403);
+    expect((await call("POST", "/accounts", { name: "X", type: "cash" }, ola.cookie)).status).toBe(
+      403,
+    );
+
+    await ok("PATCH", `/members/${ola.user.id}`, { role: "editor" });
+    expect(
+      (
+        await call(
+          "POST",
+          "/transactions",
+          { accountId: account.id, date: "2026-11-10", amount: -1 },
+          ola.cookie,
+        )
+      ).status,
+    ).toBe(201);
+
+    expect((await call("GET", "/transactions", undefined, outsider.cookie)).status).toBe(404);
+    expect((await call("GET", `/accounts/${account.id}`, undefined, outsider.cookie)).status).toBe(
+      404,
+    );
+  });
+
+  it("ids from another budget are not accepted", async () => {
+    const foreign = await createAccount({ name: "Moje" });
+    const other = await t.request({
+      method: "POST",
+      url: "/api/budgets",
+      cookie,
+      payload: { name: "Prywatny" },
+    });
+    const otherId = other.json().id;
+    const res = await t.request({
+      method: "POST",
+      url: `/api/budgets/${otherId}/transactions`,
+      cookie,
+      payload: { accountId: foreign.id, date: "2026-11-10", amount: -1 },
+    });
+    expect(res.statusCode).toBe(404);
+    const garbage = await call("GET", "/accounts/not-a-uuid");
+    expect(garbage.status).toBe(404);
+  });
+});
+
+describe("monthly budget", () => {
+  it("reserves future assignments without counting future transactions", async () => {
+    const account = await createAccount({
+      name: "Konto",
+      startingBalance: 100000,
+      startingDate: "2026-11-01",
+    });
+    const food = await createCategory("Codzienne", "Jedzenie");
+    await ok("PATCH", "/months/2026-12", [{ categoryId: food, assigned: 60000, version: null }]);
+    expect(await ok<BudgetMonthDto>("GET", "/months/2026-11")).toMatchObject({
+      readyToAssign: 40000,
+      assignedInFuture: 60000,
+      categories: { [food]: { available: 0, assigned: 0 } },
+    });
+    expect(await ok<BudgetMonthDto>("GET", "/months/2026-12")).toMatchObject({
+      readyToAssign: 40000,
+      assignedInFuture: 0,
+      categories: { [food]: { available: 60000, assigned: 60000 } },
+    });
+    await addTx({ accountId: account.id, date: "2026-12-02", amount: -20000, categoryId: food });
+    expect(await ok<BudgetMonthDto>("GET", "/months/2026-11")).toMatchObject({
+      readyToAssign: 40000,
+      assignedInFuture: 60000,
+      categories: { [food]: { activity: 0 } },
+    });
+  });
+
+  it("reconciles available cash with current categories and future assignments after ledger edits", async () => {
+    const cash = await createAccount({
+      name: "Bank",
+      startingBalance: 100000,
+      startingDate: "2026-11-01",
+    });
+    const tracking = await createAccount({ name: "Lokata", onBudget: false });
+    const food = await createCategory("Codzienne", "Jedzenie");
+    const bills = await createCategory("Opłaty", "Prąd");
+    const november = "/months/2026-11";
+    await ok("PATCH", november, [{ categoryId: food, assigned: 10000, version: null }]);
+    await ok("PATCH", november, [{ categoryId: bills, assigned: 20000, version: null }]);
+    await ok("PATCH", "/months/2026-12", [{ categoryId: bills, assigned: 15000, version: null }]);
+
+    async function expectCashBalance(expected: number) {
+      const accounts = await ok<AccountDto[]>("GET", "/accounts");
+      const balance = accounts
+        .filter((account) => account.onBudget)
+        .reduce((sum, account) => sum + account.balance, 0);
+      const month = await ok<BudgetMonthDto>("GET", november);
+      const available = Object.values(month.categories).reduce(
+        (sum, category) => sum + category.available,
+        0,
+      );
+      expect(balance).toBe(expected);
+      expect(balance).toBe(month.readyToAssign + available + month.assignedInFuture);
+      return month;
+    }
+
+    await expectCashBalance(100000);
+    await addTx({
+      accountId: cash.id,
+      amount: -16000,
+      subtransactions: [
+        { categoryId: food, amount: -11000 },
+        { categoryId: bills, amount: -5000 },
+      ],
+    });
+    expect((await expectCashBalance(84000)).categories[food]?.available).toBe(-1000);
+    await addTx({
+      accountId: cash.id,
+      amount: -7000,
+      categoryId: bills,
+      transferAccountId: tracking.id,
+    });
+    await expectCashBalance(77000);
+    await addTx({ accountId: cash.id, amount: 3000, categoryId: food });
+    await expectCashBalance(80000);
+    await ok("DELETE", `/categories/${food}`, { reassignTo: bills });
+    const after = await expectCashBalance(80000);
+    expect(after.categories[food]).toBeUndefined();
+    expect(after.categories[bills]).toMatchObject({ activity: -20000, available: 0 });
+    expect(after.assignedInFuture).toBe(15000);
+  });
+
+  it("rolls balances forward, moves money atomically and rejects stale writes", async () => {
+    const food = await createCategory("Codzienne", "Jedzenie");
+    const bills = await createCategory("Rachunki", "Prąd");
+    const account = await createAccount({ name: "Konto", startingBalance: 10000 });
+    const path = "/months/2026-11";
+    const start = await ok<BudgetMonthDto>("GET", path);
+    expect(start.categories[food]).toEqual({
+      version: null,
+      assigned: 0,
+      activity: 0,
+      available: 0,
+    });
+
+    const writes = await Promise.all([
+      call("PATCH", path, [{ categoryId: food, assigned: 5000, version: null }]),
+      call("PATCH", path, [{ categoryId: food, assigned: 5000, version: null }]),
+    ]);
+    expect(writes.map((result) => result.status).sort()).toEqual([204, 409]);
+
+    await addTx({
+      accountId: account.id,
+      amount: -3000,
+      subtransactions: [
+        { categoryId: food, amount: -2000 },
+        { categoryId: bills, amount: -1000 },
+      ],
+    });
+    const before = await ok<BudgetMonthDto>("GET", path);
+    expect(before.categories[food]).toMatchObject({ activity: -2000, available: 3000 });
+    expect(before.categories[bills]).toMatchObject({ activity: -1000, available: -1000 });
+
+    const changes = [
+      { categoryId: food, assigned: 4500, version: before.categories[food]?.version },
+      { categoryId: bills, assigned: 500, version: null },
+    ];
+    expect(
+      (
+        await call("PATCH", path, [
+          { ...changes[0], assigned: 1000 },
+          { ...changes[1], assigned: 4000 },
+        ])
+      ).status,
+    ).toBe(409);
+    expect((await call("PATCH", path, changes)).status).toBe(204);
+    expect((await call("PATCH", path, changes)).status).toBe(409);
+    const after = await ok<BudgetMonthDto>("GET", path);
+    expect(after.categories[bills]).toMatchObject({ assigned: 500, available: -500 });
+
+    const next = await ok<BudgetMonthDto>("GET", "/months/2026-12");
+    expect(next.readyToAssign).toBe(after.readyToAssign - 500);
+    expect(next.categories[food]).toMatchObject({ assigned: 0, available: 2500 });
+    expect(next.categories[bills]).toMatchObject({ assigned: 0, available: 0 });
+  });
+});
+
+describe("credit card payments", () => {
+  it("reserves funded split spending, applies refunds and reduces the reserve when the card is paid", async () => {
+    const cash = await createAccount({
+      name: "Konto",
+      startingBalance: 20000,
+      startingDate: "2026-11-01",
+    });
+    const card = await createAccount({
+      name: "Visa",
+      type: "credit_card",
+      startingBalance: -3000,
+      startingDate: "2026-11-01",
+    });
+    const food = await createCategory("Codzienne", "Jedzenie");
+    const bills = await createCategory("Rachunki", "Prąd");
+    const groups = await ok<CategoryGroupDto[]>("GET", "/categories");
+    const payment = groups
+      .flatMap((group) => group.categories)
+      .find((category) => category.paymentAccountId === card.id);
+    if (!payment) throw new Error("Payment category was not created");
+    const path = "/months/2026-11";
+
+    expect((await ok<BudgetMonthDto>("GET", path)).readyToAssign).toBe(20000);
+    expect((await call("DELETE", `/categories/${payment.id}`)).status).toBe(400);
+    expect(
+      (
+        await call("POST", "/transactions", {
+          accountId: cash.id,
+          date: "2026-11-02",
+          amount: -5,
+          categoryId: payment.id,
+        })
+      ).status,
+    ).toBe(404);
+
+    await ok("PATCH", path, [{ categoryId: food, assigned: 5000, version: null }]);
+    await ok("PATCH", path, [{ categoryId: payment.id, assigned: 3000, version: null }]);
+    await addTx({
+      accountId: card.id,
+      amount: -6000,
+      subtransactions: [
+        { categoryId: food, amount: -4000 },
+        { categoryId: bills, amount: -2000 },
+      ],
+    });
+    await addTx({ accountId: card.id, date: "2026-11-11", amount: 1000, categoryId: food });
+
+    const purchase = await ok<BudgetMonthDto>("GET", path);
+    expect(purchase.readyToAssign).toBe(12000);
+    expect(purchase.categories[food]).toMatchObject({ activity: -3000, available: 2000 });
+    expect(purchase.categories[bills]).toMatchObject({ activity: -2000, available: -2000 });
+    expect(purchase.categories[payment.id]).toMatchObject({ activity: 3000, available: 6000 });
+    expect((await ok<BudgetMonthDto>("GET", "/months/2026-12")).readyToAssign).toBe(12000);
+
+    const transfer = await addTx({
+      accountId: cash.id,
+      date: "2026-11-12",
+      amount: -6000,
+      transferAccountId: card.id,
+    });
+    expect((await getAccount(card.id)).balance).toBe(-2000);
+    const paid = await ok<BudgetMonthDto>("GET", path);
+    expect(paid.categories[payment.id]).toMatchObject({ activity: -3000, available: 0 });
+    expect(paid.readyToAssign).toBe(12000);
+
+    await ok("DELETE", `/transactions/${transfer.id}`);
+    expect((await ok<BudgetMonthDto>("GET", path)).categories[payment.id]?.available).toBe(6000);
+
+    await ok("PATCH", `/accounts/${card.id}`, { name: "Visa wspólna" });
+    expect(
+      (await ok<CategoryGroupDto[]>("GET", "/categories")).flatMap((group) => group.categories),
+    ).toContainEqual(expect.objectContaining({ id: payment.id, name: "Visa wspólna" }));
+  });
+
+  it("treats a positive card balance as cash and creates no reserve for a tracking card", async () => {
+    const card = await createAccount({
+      name: "Visa",
+      type: "credit_card",
+      startingBalance: 3000,
+      startingDate: "2026-11-01",
+    });
+    const tracking = await createAccount({
+      name: "Tracking",
+      type: "credit_card",
+      startingBalance: -5000,
+      onBudget: false,
+    });
+    const food = await createCategory("Codzienne", "Jedzenie");
+    const groups = await ok<CategoryGroupDto[]>("GET", "/categories");
+    const categories = groups.flatMap((group) => group.categories);
+    const payment = categories.find((category) => category.paymentAccountId === card.id);
+    if (!payment) throw new Error("Payment category was not created");
+    expect(categories.some((category) => category.paymentAccountId === tracking.id)).toBe(false);
+
+    const path = "/months/2026-11";
+    await ok("PATCH", path, [{ categoryId: food, assigned: 3000, version: null }]);
+    await addTx({ accountId: card.id, amount: -4000, categoryId: food });
+    const month = await ok<BudgetMonthDto>("GET", path);
+    expect(month.readyToAssign).toBe(0);
+    expect(month.categories[food]).toMatchObject({ activity: -4000, available: -1000 });
+    expect(month.categories[payment.id]?.available).toBe(0);
+    expect((await ok<BudgetMonthDto>("GET", "/months/2026-12")).readyToAssign).toBe(0);
+  });
+});
+
+describe("budget insights and organization", () => {
+  it("reports net spending, operating flows and end-of-month net worth", async () => {
+    const cash = await createAccount({
+      name: "Główne",
+      startingDate: "2026-10-01",
+      startingBalance: 10000,
+    });
+    const tracking = await createAccount({ name: "Lokata", onBudget: false });
+    const food = await createCategory("Codzienne", "Jedzenie");
+    await addTx({ accountId: cash.id, amount: -2000, categoryId: food });
+    await addTx({ accountId: cash.id, amount: 500, categoryId: food });
+    await addTx({
+      accountId: cash.id,
+      amount: -3000,
+      categoryId: food,
+      transferAccountId: tracking.id,
+    });
+    const report = await ok<BudgetReportsDto>("GET", "/reports?month=2026-11&months=2");
+    expect(report.spending).toEqual([{ categoryId: food, name: "Jedzenie", amount: 4500 }]);
+    expect(report.months).toEqual([
+      { month: "2026-10", income: 0, expense: 0, netWorth: 10000 },
+      { month: "2026-11", income: 500, expense: 5000, netWorth: 8500 },
+    ]);
+    const audit = await ok<{ entries: BudgetAuditEntryDto[] }>("GET", "/audit");
+    expect(audit.entries).toContainEqual(
+      expect.objectContaining({ author: "Filip", action: "transaction.create" }),
+    );
+    const newest = audit.entries[0];
+    if (!newest) throw new Error("Audit history is empty");
+    const older = await ok<{ entries: BudgetAuditEntryDto[] }>("GET", `/audit?after=${newest.id}`);
+    expect(older.entries.map(({ id }) => id)).toEqual(audit.entries.slice(1).map(({ id }) => id));
+  });
+
+  it("moves categories across groups and keeps their monthly goals", async () => {
+    const food = await createCategory("Codzienne", "Jedzenie");
+    const bills = await createCategory("Rachunki", "Prąd");
+    const groups = await ok<CategoryGroupDto[]>("GET", "/categories");
+    const groupId = groups.find((group) =>
+      group.categories.some((category) => category.id === bills),
+    )?.id;
+    await ok("PATCH", `/categories/${food}`, { monthlyGoal: 20000 });
+    const moved = await ok<CategoryGroupDto[]>("POST", "/categories/reorder", {
+      categoryId: food,
+      groupId,
+      beforeId: bills,
+    });
+    expect(
+      moved
+        .find((group) => group.id === groupId)
+        ?.categories.map(({ id, monthlyGoal }) => [id, monthlyGoal]),
+    ).toEqual([
+      [food, 20000],
+      [bills, null],
+    ]);
+  });
+
+  it("updates selected transactions atomically and rejects reconciled rows", async () => {
+    const account = await createAccount({ name: "Rachunek" });
+    const a = await addTx({ accountId: account.id, amount: -100 });
+    const b = await addTx({ accountId: account.id, amount: -200 });
+    const path = "/transactions/bulk-cleared";
+    expect((await call("POST", path, { ids: [a.id, b.id], cleared: "cleared" })).status).toBe(204);
+    expect((await ok<TransactionDto>("GET", `/transactions/${b.id}`)).cleared).toBe("cleared");
+    await ok("POST", `/accounts/${account.id}/reconcile`, { balance: -300 });
+    expect((await call("POST", path, { ids: [a.id, b.id], cleared: "uncleared" })).status).toBe(
+      409,
+    );
+    expect((await ok<TransactionDto>("GET", `/transactions/${a.id}`)).cleared).toBe("reconciled");
+  });
+});

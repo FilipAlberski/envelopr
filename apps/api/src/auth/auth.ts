@@ -1,8 +1,10 @@
+import { passkey as passkeyPlugin } from "@better-auth/passkey";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
+import { twoFactor as twoFactorPlugin } from "better-auth/plugins/two-factor";
 import type { Config } from "../config.ts";
 import type { Db } from "../db/index.ts";
-import { account, session, user, verification } from "../db/schema.ts";
+import { account, passkey, session, twoFactor, user, verification } from "../db/schema.ts";
 
 /** Internal header carrying the client IP resolved by Fastify. */
 export const CLIENT_IP_HEADER = "x-envelopr-client-ip";
@@ -16,8 +18,16 @@ export function createAuth(db: Db, config: Config) {
     trustedOrigins: config.trustedOrigins,
     database: drizzleAdapter(db, {
       provider: "pg",
-      schema: { user, session, account, verification },
+      schema: { user, session, account, verification, passkey, twoFactor },
     }),
+    plugins: [
+      passkeyPlugin({
+        rpID: new URL(config.APP_URL).hostname,
+        origin: config.trustedOrigins,
+        authenticatorSelection: { residentKey: "required", userVerification: "required" },
+      }),
+      twoFactorPlugin({ issuer: "Envelopr" }),
+    ],
     emailAndPassword: {
       enabled: true,
       // Public sign-up is handled by our own /api/register endpoint (first user / invites).

@@ -1,6 +1,7 @@
 /**
  * Admin CLI — for when you're locked out or have no web access.
  *
+ *   node src/cli.ts disable-2fa <email>
  *   node src/cli.ts reset-password <email> [new-password]
  *   node src/cli.ts create-invite [email]
  *   node src/cli.ts make-admin <email>
@@ -16,7 +17,7 @@ import { createAuth } from "./auth/auth.ts";
 import { loadConfig } from "./config.ts";
 import { createDatabase } from "./db/index.ts";
 import { invites, user } from "./db/schema.ts";
-import { findUserByEmail, setUserPassword } from "./lib/users.ts";
+import { disableUserTwoFactor, findUserByEmail, setUserPassword } from "./lib/users.ts";
 import { generateInviteToken } from "./routes/admin.ts";
 
 const [command, ...args] = process.argv.slice(2);
@@ -24,6 +25,7 @@ const [command, ...args] = process.argv.slice(2);
 function usage(): never {
   console.log(`Usage:
   reset-password <email> [new-password]   Set a new password (random if omitted) and log out everywhere
+  disable-2fa <email>                    Disable two-factor authentication and log out everywhere
   create-invite [email]                   Create a 7-day invite link
   make-admin <email>                      Grant instance admin rights`);
   process.exit(command ? 1 : 0);
@@ -58,6 +60,19 @@ async function main() {
         await setUserPassword(db, createAuth(db, config), target.id, password);
         console.log(`Password for ${target.email} has been reset. All sessions were logged out.`);
         if (generated) console.log(`New password: ${password}`);
+        break;
+      }
+      case "disable-2fa": {
+        const email = args[0];
+        if (!email) usage();
+        await db.transaction(async (tx) => {
+          const target = await findUserByEmail(tx, email);
+          if (!target) throw new Error(`No user with email ${email}`);
+          await disableUserTwoFactor(tx, target.id);
+        });
+        console.log(
+          `Two-factor authentication for ${email} has been disabled. All sessions were logged out.`,
+        );
         break;
       }
       case "create-invite": {

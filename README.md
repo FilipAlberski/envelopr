@@ -3,13 +3,14 @@
 Self-hosted **envelope budgeting** (zero-based, YNAB-style) for households — built to run on your homelab.
 
 - 👫 **Made for sharing** — a budget can have several owners with identical permissions. Keep a shared household budget plus private ones.
-- 🔐 **No external providers** — local accounts, long sliding sessions, invite links. No SMTP, no cloud, no telemetry.
+- 🔐 **No external providers** — local accounts, passkeys, TOTP with recovery codes, long sliding sessions and invite links. No SMTP, no cloud, no telemetry.
 - 🏠 **One container** — the API serves the web app; PostgreSQL alongside (or embedded PGlite for tiny setups).
-- 📱 **Mobile first** — quick entry from your phone, installable as a PWA _(coming)_.
+- 📱 **Mobile first** — quick entry from your phone, installable as a PWA on HTTPS or localhost.
 - 🇵🇱 / 🇬🇧 Polish and English UI.
 
-> **Status: early development.** Accounts, login, invites, budgets and permissions work.
-> Accounts, transactions and the envelope budget view are next — see the [roadmap](#roadmap).
+> **Status: early development.** Shared budgets include monthly assignments, credit card
+> reserves, category goals, reports and change history. CSV import and export are next.
+> See the [roadmap](#roadmap) and [product plan](docs/plan.md).
 
 ## Quick start (Docker)
 
@@ -24,6 +25,11 @@ Open `APP_URL` — the first account you create becomes the **instance admin**. 
 **Administration → Invites** and send them the link via any messenger.
 
 See [docs/self-hosting.md](docs/self-hosting.md) for reverse proxy, backups and updates.
+
+On a secure origin (HTTPS or localhost), install Envelopr from your browser menu or use
+**Add to Home Screen** on iOS. Budget data requires a connection to the server. Passkeys are
+bound to the public hostname in `APP_URL`. Configure passkeys and TOTP under **Settings** and
+keep the recovery codes when enabling TOTP.
 
 ## Configuration
 
@@ -72,9 +78,10 @@ Money is **always** an integer number of minor units (grosze/cents). Never float
 
 - [x] **0 – Skeleton**: monorepo, CI, Docker
 - [x] **1 – Auth & budgets**: first-run setup, login, invites, budgets, owner/editor/viewer roles, admin CLI
-- [ ] **2 – Accounts & transactions**: accounts, payees, register, transfers, splits, reconciliation
-- [ ] **3 – Budget engine**: categories, monthly assignments, Ready to Assign, rollover, overspending, credit cards
-- [ ] **4 – UX & reports**: passkeys, 2FA, PWA, reports, goals, activity log
+- [x] **2 – Accounts & transactions**: accounts, categories, payees, register, transfers, splits, reconciliation
+- [x] **3 – Budget engine**: monthly assignments, Ready to Assign, rollover, overspending, moving money
+- [x] **3b – Credit cards**: payment categories
+- [x] **4 – UX & reports**: passkeys, 2FA, PWA, reports, goals, activity log
 - [ ] **5 – Import/export**: CSV import (Polish bank presets), JSON/CSV export
 - [ ] **6 – OIDC** (optional): Authentik / Authelia / Keycloak
 - [ ] **7 – Automation**: bank sync, scheduled transactions, rules, live updates

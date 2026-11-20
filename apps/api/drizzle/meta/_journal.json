@@ -8,6 +8,34 @@
       "when": 1795164615556,
       "tag": "0000_init",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1795170284179,
+      "tag": "0001_accounts_transactions",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1795172304271,
+      "tag": "0002_category_months",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1795172786492,
+      "tag": "0003_credit_card_payments",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1795173630871,
+      "tag": "0004_account_security_and_goals",
+      "breakpoints": true
     }
   ]
 }

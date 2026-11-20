@@ -15,6 +15,7 @@ import { budgetMembers, budgets, user } from "../db/schema.ts";
 import type { Guards } from "../guards.ts";
 import { audit } from "../lib/audit.ts";
 import { badRequest, conflict, forbidden, notFound } from "../lib/errors.ts";
+import { createSystemCategories } from "../services/ledger.ts";
 
 type BudgetParams = { Params: { budgetId: string } };
 type MemberParams = { Params: { budgetId: string; userId: string } };
@@ -89,6 +90,7 @@ export async function budgetRoutes(app: FastifyInstance, deps: AppDeps & { guard
         .returning({ id: budgets.id });
       if (!created) throw new Error("Budget insert returned no row");
       await tx.insert(budgetMembers).values({ budgetId: created.id, userId, role: "owner" });
+      await createSystemCategories(tx, created.id);
       await audit(tx, {
         budgetId: created.id,
         userId,
