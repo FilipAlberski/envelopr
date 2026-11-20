@@ -19,19 +19,19 @@ export function MonthSwitcher({
     <div className="flex items-center gap-1">
       <Button
         variant="ghost"
-        size="icon"
+        size="icon-sm"
         aria-label={t("categories.prevMonth")}
         disabled={previousDisabled}
         onClick={() => onChange(-1)}
       >
         <ChevronLeft />
       </Button>
-      <span className="min-w-36 text-center font-medium first-letter:uppercase">
+      <span className="min-w-28 text-center text-sm font-medium first-letter:uppercase sm:min-w-36 sm:text-base">
         {formatMonthLabel(month)}
       </span>
       <Button
         variant="ghost"
-        size="icon"
+        size="icon-sm"
         aria-label={t("categories.nextMonth")}
         disabled={nextDisabled}
         onClick={() => onChange(1)}

@@ -7,6 +7,7 @@ import type {
   BudgetMonthDto,
   BudgetReportsDto,
   BudgetRole,
+  BulkAssignmentsInput,
   BulkClearedInput,
   CategoryGroupDto,
   CreateAccountInput,
@@ -136,6 +137,21 @@ export function useUpdateAssignments(budgetId: string, month: string) {
   return useMutation({
     mutationFn: (body: UpdateAssignmentsInput) =>
       api<void>(budgetMonthPath(budgetId, month), { method: "PATCH", body }),
+    onSuccess: () => invalidateLedger(qc, budgetId),
+    onError: (error) => {
+      if (error instanceof ApiError && error.code === "assignment_conflict") {
+        return qc.invalidateQueries({ queryKey: budgetMonthsKey(budgetId) });
+      }
+    },
+  });
+}
+
+/** Sets many categories at once ("Budżetuj" quick actions and undo). */
+export function useBulkAssignments(budgetId: string, month: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: BulkAssignmentsInput) =>
+      api<void>(`${budgetMonthPath(budgetId, month)}/assignments`, { method: "PUT", body }),
     onSuccess: () => invalidateLedger(qc, budgetId),
     onError: (error) => {
       if (error instanceof ApiError && error.code === "assignment_conflict") {

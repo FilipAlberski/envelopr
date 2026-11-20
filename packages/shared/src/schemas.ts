@@ -211,6 +211,19 @@ export const updateAssignmentsSchema = z
 
 export type UpdateAssignmentsInput = z.infer<typeof updateAssignmentsSchema>;
 
+/** Sets assigned amounts of many categories at once (quick budgeting). */
+export const bulkAssignmentsSchema = z.object({
+  changes: z
+    .array(z.object({ categoryId: idSchema, assigned: moneySchema, version: idSchema.nullable() }))
+    .min(1)
+    .max(500)
+    .refine(
+      (rows) => new Set(rows.map((row) => row.categoryId)).size === rows.length,
+      "Każda kategoria może wystąpić raz",
+    ),
+});
+export type BulkAssignmentsInput = z.infer<typeof bulkAssignmentsSchema>;
+
 export const reorderCategorySchema = z.object({
   categoryId: idSchema,
   groupId: idSchema,

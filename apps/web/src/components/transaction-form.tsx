@@ -74,6 +74,12 @@ export function transactionToInput(tx: TransactionDto): CreateTransactionInput {
 
 let splitKey = 0;
 
+function shiftDate(iso: string, days: number) {
+  const date = new Date(`${iso}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
 export function TransactionForm({
   budgetId,
   transaction,
@@ -132,6 +138,14 @@ export function TransactionForm({
   const [categoryId, setCategoryId] = useState<string | null>(transaction?.categoryId ?? null);
   const [date, setDate] = useState(transaction?.date ?? todayIso());
   const [memo, setMemo] = useState(transaction?.memo ?? "");
+  const [customDate, setCustomDate] = useState(false);
+  // New entries hide the rarely used fields; edits show everything.
+  const [showMore, setShowMore] = useState(Boolean(transaction));
+  const today = todayIso();
+  const quickDates = [
+    { label: t("transactions.today"), date: today },
+    { label: t("transactions.yesterday"), date: shiftDate(today, -1) },
+  ];
   const [cleared, setCleared] = useState(transaction ? transaction.cleared !== "uncleared" : false);
   const [splits, setSplits] = useState<SplitLine[] | null>(
     transaction && transaction.subtransactions.length > 0
@@ -354,7 +368,7 @@ export function TransactionForm({
   );
 
   return (
-    <form onSubmit={(e) => submit(e)} className="grid gap-4 pb-2" noValidate>
+    <form onSubmit={(e) => submit(e)} className="grid gap-3 pb-2" noValidate>
       {/* Kind */}
       <fieldset className="grid grid-cols-3 gap-1 rounded-lg bg-muted p-1">
         <legend className="sr-only">{t("transactions.title")}</legend>
@@ -542,47 +556,84 @@ export function TransactionForm({
         </fieldset>
       )}
 
-      {/* Date + memo */}
-      <div className="grid grid-cols-[minmax(0,10rem)_1fr] gap-3">
-        <div className="grid gap-1.5">
-          <Label htmlFor="tx-date">{t("transactions.date")}</Label>
-          <Input
-            id="tx-date"
-            type="date"
-            value={date}
-            required
-            onChange={(e) => e.target.value && setDate(e.target.value)}
-          />
+      {/* Date: one tap for today or yesterday */}
+      <fieldset>
+        <legend className="mb-1.5 text-sm font-medium">{t("transactions.date")}</legend>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {quickDates.map((option) => (
+            <Button
+              key={option.label}
+              type="button"
+              size="sm"
+              variant={date === option.date && !customDate ? "default" : "outline"}
+              aria-pressed={date === option.date && !customDate}
+              onClick={() => {
+                setCustomDate(false);
+                setDate(option.date);
+              }}
+            >
+              {option.label}
+            </Button>
+          ))}
+          {customDate || !quickDates.some((option) => option.date === date) ? (
+            <Input
+              id="tx-date"
+              type="date"
+              aria-label={t("transactions.date")}
+              className="h-8 w-auto"
+              value={date}
+              required
+              onChange={(e) => e.target.value && setDate(e.target.value)}
+            />
+          ) : (
+            <Button type="button" size="sm" variant="ghost" onClick={() => setCustomDate(true)}>
+              {t("transactions.otherDate")}
+            </Button>
+          )}
         </div>
-        <div className="grid gap-1.5">
-          <Label htmlFor="tx-memo">{t("transactions.memo")}</Label>
-          <Input
-            id="tx-memo"
-            value={memo}
-            maxLength={500}
-            onChange={(e) => setMemo(e.target.value)}
-          />
-        </div>
-      </div>
+      </fieldset>
 
-      <div className="flex items-start gap-2">
-        <Checkbox
-          id="tx-cleared"
-          checked={cleared}
-          onCheckedChange={(v) => setCleared(v === true)}
-        />
-        <div className="grid gap-0.5 leading-none">
-          <Label htmlFor="tx-cleared">{t("transactions.cleared")}</Label>
-          <p className="text-xs text-muted-foreground">{t("transactions.clearedHint")}</p>
-        </div>
-      </div>
+      {showMore ? (
+        <>
+          <div className="grid gap-1.5">
+            <Label htmlFor="tx-memo">{t("transactions.memo")}</Label>
+            <Input
+              id="tx-memo"
+              value={memo}
+              maxLength={500}
+              onChange={(e) => setMemo(e.target.value)}
+            />
+          </div>
+          <div className="flex items-start gap-2">
+            <Checkbox
+              id="tx-cleared"
+              checked={cleared}
+              onCheckedChange={(v) => setCleared(v === true)}
+            />
+            <div className="grid gap-0.5 leading-none">
+              <Label htmlFor="tx-cleared">{t("transactions.cleared")}</Label>
+              <p className="text-xs text-muted-foreground">{t("transactions.clearedHint")}</p>
+            </div>
+          </div>
+        </>
+      ) : (
+        <Button
+          type="button"
+          variant="link"
+          size="sm"
+          className="justify-self-start px-0 text-muted-foreground"
+          onClick={() => setShowMore(true)}
+        >
+          {t("transactions.more")}
+        </Button>
+      )}
 
-      <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:items-center">
+      <div className="sticky bottom-0 -mx-1 grid grid-cols-2 gap-2 bg-background px-1 pt-2 pb-1 sm:static sm:flex sm:items-center">
         {transaction && (
           <Button
             type="button"
             variant="ghost"
-            className="text-destructive hover:text-destructive sm:mr-auto"
+            className="text-destructive hover:text-destructive"
             onClick={remove}
             disabled={pending}
           >
@@ -593,14 +644,15 @@ export function TransactionForm({
           <Button
             type="button"
             variant="outline"
-            className="sm:mr-auto"
+            size="lg"
+            className="sm:h-9"
             disabled={pending}
             onClick={(e) => submit(e, true)}
           >
             {t("transactions.saveAndNew")}
           </Button>
         )}
-        <Button type="submit" disabled={pending} size="lg" className="sm:h-9">
+        <Button type="submit" disabled={pending} size="lg" className="sm:ml-auto sm:h-9">
           {t("transactions.save")}
         </Button>
       </div>

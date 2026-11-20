@@ -169,7 +169,7 @@ test("a couple sets up a shared budget with equal permissions", async ({ page, b
   await ola.getByRole("link", { name: "Transakcje" }).click();
   await expect(ola.getByRole("button", { name: /Biedronka/ })).toBeVisible();
   await ola.getByRole("button", { name: "Dodaj transakcję" }).click();
-  await ola.getByLabel("Kwota").fill("40");
+  await ola.getByLabel("Kwota").fill("4000");
   await ola.getByLabel("Odbiorca").click();
   await ola.getByPlaceholder("np. Biedronka").fill("bied");
   await ola.getByRole("option", { name: "Biedronka", exact: true }).click();
@@ -195,15 +195,15 @@ test("a couple sets up a shared budget with equal permissions", async ({ page, b
   await foodAssignment.fill("200+100");
   await foodAssignment.press("Enter");
   await expect(cleaningAssignment).toBeFocused();
-  await expect(foodAssignment).toHaveValue("300");
+  await expect(foodAssignment).toHaveValue("300,00");
   await page.getByRole("button", { name: "Przenieś pieniądze · Jedzenie" }).click();
   const move = page.getByRole("dialog");
   await move.getByLabel("Kategoria docelowa").click();
   await page.getByRole("option", { name: "Chemia" }).click();
-  await move.getByLabel("Kwota").fill("50");
+  await move.getByLabel("Kwota").fill("5000");
   await move.getByRole("button", { name: "Przenieś pieniądze", exact: true }).click();
-  await expect(foodAssignment).toHaveValue("250");
-  await expect(cleaningAssignment).toHaveValue("50");
+  await expect(foodAssignment).toHaveValue("250,00");
+  await expect(cleaningAssignment).toHaveValue("50,00");
   const summary = page.locator(".budget-summary");
   await expect(summary).toHaveCSS("animation-name", "budget-panel-in");
   await page.emulateMedia({ reducedMotion: "reduce" });
@@ -217,7 +217,11 @@ test("a couple sets up a shared budget with equal permissions", async ({ page, b
   });
 
   await ola.goto(budgetUrl);
-  await expect(ola.getByLabel("Chemia · Przydzielono")).toHaveValue("50");
+  // On a phone a category row shows Available; tapping it reveals the amounts.
+  const olaCleaning = ola.getByRole("button", { name: /^Chemia/ });
+  await expect(olaCleaning).toContainText("50,00");
+  await olaCleaning.click();
+  await expect(ola.getByLabel("Chemia · Przydzielono")).toHaveValue("50,00");
   await ola.screenshot({
     path: `${shots}/17-mobile-monthly-budget.png`,
     animations: "disabled",
@@ -226,21 +230,21 @@ test("a couple sets up a shared budget with equal permissions", async ({ page, b
   await page.getByRole("heading", { name: "Do przydzielenia" }).click();
   await page.keyboard.press("ArrowRight");
   await expect(summary).toHaveAttribute("data-direction", "next");
-  await expect(foodAssignment).toHaveValue("0");
+  await expect(foodAssignment).toHaveValue("0,00");
   await expect(page.getByRole("button", { name: "Przenieś pieniądze · Jedzenie" })).toContainText(
     "54,50",
   );
   await page.keyboard.press("ArrowLeft");
   await expect(summary).toHaveAttribute("data-direction", "previous");
-  await expect(foodAssignment).toHaveValue("250");
+  await expect(foodAssignment).toHaveValue("250,00");
 
   // Funding a future month reduces the current amount available to assign.
   const futureAssigned = page.getByText("Zarezerwowano na przyszłe miesiące:", { exact: false });
   await expect(futureAssigned).toHaveCount(0);
   await page.getByRole("button", { name: "Następny miesiąc" }).click();
-  await cleaningAssignment.fill("60");
+  await cleaningAssignment.fill("6000");
   await cleaningAssignment.press("Enter");
-  await expect(cleaningAssignment).toHaveValue("60");
+  await expect(cleaningAssignment).toHaveValue("60,00");
   await page.getByRole("button", { name: "Poprzedni miesiąc" }).click();
   await expect(futureAssigned).toContainText("60,00");
   await page.screenshot({
@@ -252,7 +256,7 @@ test("a couple sets up a shared budget with equal permissions", async ({ page, b
   // 10. Transfer to savings: both balances change, no category needed.
   await page.keyboard.press("n");
   await page.getByRole("button", { name: "Przelew" }).click();
-  await page.getByLabel("Kwota").fill("1000");
+  await page.getByLabel("Kwota").fill("100000");
   await page.getByLabel("Na konto").click();
   await page.getByRole("option", { name: "Oszczędności" }).click();
   await expect(page.getByText("nie potrzebuje kategorii")).toBeVisible();
@@ -271,7 +275,7 @@ test("a couple sets up a shared budget with equal permissions", async ({ page, b
   await sidebar.getByRole("link", { name: /mBank wspólne/ }).click();
   await page.getByRole("button", { name: "Uzgodnij" }).click();
   await page.getByRole("button", { name: "Nie, podam saldo" }).click();
-  await page.getByLabel("Saldo rozliczone w banku").fill("4990");
+  await page.getByLabel("Saldo rozliczone w banku").fill("499000");
   await expect(page.getByText("Różnica -10,00")).toBeVisible();
   await page.getByRole("dialog").getByRole("button", { name: "Uzgodnij" }).click();
   await expect(page.getByRole("cell", { name: "Korekta salda (uzgodnienie)" })).toBeVisible();
@@ -291,7 +295,7 @@ test("a couple sets up a shared budget with equal permissions", async ({ page, b
   await page.keyboard.press("n");
   await page.getByLabel("Konto", { exact: true }).click();
   await page.getByRole("option", { name: "Visa wspólna" }).click();
-  await page.getByLabel("Kwota").fill("20");
+  await page.getByLabel("Kwota").fill("2000");
   await page.getByLabel("Kategoria").click();
   await expect(page.getByRole("option", { name: "Visa wspólna" })).toHaveCount(0);
   await page.getByRole("option", { name: "Chemia" }).click();
@@ -305,9 +309,7 @@ test("a couple sets up a shared budget with equal permissions", async ({ page, b
     fullPage: true,
   });
   await ola.goto(budgetUrl);
-  await expect(
-    ola.getByRole("button", { name: "Przenieś pieniądze · Visa wspólna" }),
-  ).toContainText("20,00");
+  await expect(ola.getByRole("button", { name: /^Visa wspólna/ })).toContainText("20,00");
   await ola.screenshot({
     path: `${shots}/19-mobile-credit-card-reserve.png`,
     animations: "disabled",
@@ -320,7 +322,7 @@ test("a couple sets up a shared budget with equal permissions", async ({ page, b
   await page.getByRole("option", { name: "mBank wspólne" }).click();
   await page.getByLabel("Na konto").click();
   await page.getByRole("option", { name: "Visa wspólna" }).click();
-  await page.getByLabel("Kwota").fill("20");
+  await page.getByLabel("Kwota").fill("2000");
   await page.getByRole("button", { name: "Zapisz", exact: true }).click();
   await expect(reserve).toHaveCount(0);
   await expect(sidebar.getByRole("link", { name: /Visa wspólna/ })).toContainText("0,00");
@@ -328,7 +330,7 @@ test("a couple sets up a shared budget with equal permissions", async ({ page, b
   // Monthly goals and accessible reordering.
   await page.getByRole("button", { name: "Chemia", exact: true }).click();
   await page.getByRole("menuitem", { name: "Cel miesięczny" }).click();
-  await page.getByLabel("Kwota miesięczna").fill("100");
+  await page.getByLabel("Kwota miesięczna").fill("10000");
   await page.getByRole("dialog").getByRole("button", { name: "Zapisz" }).click();
   await expect(page.getByRole("progressbar", { name: /Brakuje 50,00/ })).toBeVisible();
   const cleaning = page.getByRole("listitem").filter({ hasText: "Chemia" });
@@ -533,6 +535,37 @@ test("a couple sets up a shared budget with equal permissions", async ({ page, b
 
   await page.goto(budgetUrl);
 
+  // "Budżetuj": a focused screen for assigning money, opened from Ready to Assign.
+  await page.goto(budgetUrl);
+  await page.getByRole("link", { name: "Budżetuj" }).last().click();
+  await expect(page.getByRole("heading", { name: "Budżetuj" })).toBeVisible();
+  await page.getByRole("button", { name: "Następny miesiąc" }).click();
+  const decemberFood = page.getByLabel("Jedzenie · Przydzielono");
+  await expect(decemberFood).toHaveValue("0,00");
+  await page.getByRole("button", { name: /Jak w zeszłym miesiącu/ }).click();
+  await expect(page.getByText(/^Przydzielono /)).toBeVisible();
+  await expect(decemberFood).not.toHaveValue("0,00");
+  await page.screenshot({ path: `${shots}/29-assign.png`, animations: "disabled", fullPage: true });
+  await page.getByRole("button", { name: "Cofnij" }).click();
+  await expect(page.getByText("Cofnięto przydział")).toBeVisible();
+  await expect(decemberFood).toHaveValue("0,00");
+  // Overspending is covered from another category, like in YNAB.
+  const decemberCleaning = page.getByLabel("Chemia · Przydzielono");
+  await decemberCleaning.fill("-4000");
+  await decemberCleaning.press("Enter");
+  await page.getByRole("button", { name: "Pokryj przekroczenie · Chemia" }).click();
+  const cover = page.getByRole("dialog", { name: /Pokryj przekroczenie/ });
+  await expect(cover.getByLabel("Kwota")).toHaveValue("10,00");
+  await cover.getByLabel("Weź pieniądze z").click();
+  await page.getByRole("option", { name: /^Jedzenie/ }).click();
+  await page.screenshot({ path: `${shots}/30-cover-overspending.png`, animations: "disabled" });
+  await cover.getByRole("button", { name: "Pokryj" }).click();
+  await expect(decemberCleaning).toHaveValue("-30,00");
+  await expect(decemberFood).toHaveValue("-10,00");
+  await ola.goto(`${budgetUrl}/assign`);
+  await expect(ola.getByRole("heading", { name: "Budżetuj" })).toBeVisible();
+  await ola.screenshot({ path: `${shots}/31-mobile-assign.png`, fullPage: true });
+
   // Away from home: the installed app opens with saved data and queues new expenses.
   await expect(page.locator('link[rel="manifest"]')).toHaveAttribute(
     "href",
@@ -560,7 +593,7 @@ test("a couple sets up a shared budget with equal permissions", async ({ page, b
   await expect(
     ola.getByText("Widzisz dane z ostatniego połączenia.", { exact: false }),
   ).toBeVisible();
-  await ola.screenshot({ path: `${shots}/29-mobile-offline-queue.png` });
+  await ola.screenshot({ path: `${shots}/32-mobile-offline-queue.png` });
   // Back home: the queue is sent once and the expense shows up for both.
   await phone.setOffline(false);
   await expect(ola.getByText("1 transakcja czeka na wysłanie.")).toHaveCount(0);

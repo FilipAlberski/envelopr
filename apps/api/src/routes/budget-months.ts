@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   type BudgetMonthDto,
   type BudgetMonthEntry,
+  bulkAssignmentsSchema,
   calculateBudgetMonth,
   monthRange,
   monthSchema,
@@ -94,6 +95,59 @@ async function loadMonth(db: DbOrTx, budgetId: string, month: string): Promise<B
   };
 }
 
+type AssignmentChange = { categoryId: string; assigned: number; version: string | null };
+
+/**
+ * Locks the categories (stable order, also when no assignment exists yet) and checks that
+ * every change was based on the current version. Returns the current assignments.
+ */
+async function lockAssignments(
+  tx: DbOrTx,
+  budgetId: string,
+  period: string,
+  changes: AssignmentChange[],
+) {
+  const ids = changes.map((row) => row.categoryId);
+  const locked = await tx
+    .select({ id: categories.id })
+    .from(categories)
+    .where(
+      and(
+        eq(categories.budgetId, budgetId),
+        inArray(categories.id, ids),
+        isNull(categories.systemKind),
+      ),
+    )
+    .orderBy(categories.id)
+    .for("update");
+  if (locked.length !== changes.length) throw notFound("Nie znaleziono kategorii");
+  const previous = await tx
+    .select()
+    .from(categoryMonths)
+    .where(and(eq(categoryMonths.month, period), inArray(categoryMonths.categoryId, ids)));
+  const byId = new Map(previous.map((row) => [row.categoryId, row]));
+  if (changes.some((row) => row.version !== (byId.get(row.categoryId)?.version ?? null))) {
+    throw conflict(
+      "Przydział zmienił się w międzyczasie. Sprawdź aktualne kwoty.",
+      "assignment_conflict",
+    );
+  }
+  return byId;
+}
+
+async function writeAssignments(tx: DbOrTx, period: string, changes: AssignmentChange[]) {
+  for (const { categoryId, assigned } of changes) {
+    const version = randomUUID();
+    await tx
+      .insert(categoryMonths)
+      .values({ categoryId, month: period, assigned, version })
+      .onConflictDoUpdate({
+        target: [categoryMonths.categoryId, categoryMonths.month],
+        set: { assigned, version },
+      });
+  }
+}
+
 type Params = { Params: { budgetId: string; month: string } };
 
 export async function budgetMonthRoutes(app: FastifyInstance, deps: AppDeps & { guards: Guards }) {
@@ -115,32 +169,7 @@ export async function budgetMonthRoutes(app: FastifyInstance, deps: AppDeps & { 
       const period = monthSchema.parse(month);
       const changes = updateAssignmentsSchema.parse(request.body);
       await db.transaction(async (tx) => {
-        const ids = changes.map((row) => row.categoryId);
-        // Lock categories in stable order, including when an assignment does not yet exist.
-        const locked = await tx
-          .select({ id: categories.id })
-          .from(categories)
-          .where(
-            and(
-              eq(categories.budgetId, budgetId),
-              inArray(categories.id, ids),
-              isNull(categories.systemKind),
-            ),
-          )
-          .orderBy(categories.id)
-          .for("update");
-        if (locked.length !== changes.length) throw notFound("Nie znaleziono kategorii");
-        const previous = await tx
-          .select()
-          .from(categoryMonths)
-          .where(and(eq(categoryMonths.month, period), inArray(categoryMonths.categoryId, ids)));
-        const byId = new Map(previous.map((row) => [row.categoryId, row]));
-        if (changes.some((row) => row.version !== (byId.get(row.categoryId)?.version ?? null))) {
-          throw conflict(
-            "Przydział zmienił się w międzyczasie. Sprawdź aktualne kwoty.",
-            "assignment_conflict",
-          );
-        }
+        const byId = await lockAssignments(tx, budgetId, period, changes);
         if (changes.length === 2) {
           const deltas = changes.map(
             (row) => BigInt(row.assigned) - BigInt(byId.get(row.categoryId)?.assigned ?? 0),
@@ -159,16 +188,7 @@ export async function budgetMonthRoutes(app: FastifyInstance, deps: AppDeps & { 
             );
           }
         }
-        for (const { categoryId, assigned } of changes) {
-          const version = randomUUID();
-          await tx
-            .insert(categoryMonths)
-            .values({ categoryId, month: period, assigned, version })
-            .onConflictDoUpdate({
-              target: [categoryMonths.categoryId, categoryMonths.month],
-              set: { assigned, version },
-            });
-        }
+        await writeAssignments(tx, period, changes);
         await audit(tx, {
           budgetId,
           // biome-ignore lint/style/noNonNullAssertion: guaranteed by guard
@@ -176,6 +196,35 @@ export async function budgetMonthRoutes(app: FastifyInstance, deps: AppDeps & { 
           action: changes.length === 2 ? "assignment.move" : "assignment.update",
           entityType: "category_month",
           data: { month: period, changes },
+        });
+      });
+      return reply.code(204).send();
+    },
+  );
+  app.put<Params>(
+    `${path}/assignments`,
+    { preHandler: guards.requireBudgetRole("editor") },
+    async (request, reply) => {
+      const { budgetId, month } = request.params;
+      const period = monthSchema.parse(month);
+      const { changes } = bulkAssignmentsSchema.parse(request.body);
+      await db.transaction(async (tx) => {
+        const previous = await lockAssignments(tx, budgetId, period, changes);
+        await writeAssignments(tx, period, changes);
+        await audit(tx, {
+          budgetId,
+          // biome-ignore lint/style/noNonNullAssertion: guaranteed by guard
+          userId: request.user!.id,
+          action: "assignment.bulk",
+          entityType: "category_month",
+          data: {
+            month: period,
+            changes: changes.map(({ categoryId, assigned }) => ({
+              categoryId,
+              from: previous.get(categoryId)?.assigned ?? 0,
+              to: assigned,
+            })),
+          },
         });
       });
       return reply.code(204).send();

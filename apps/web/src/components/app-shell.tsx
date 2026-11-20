@@ -4,6 +4,7 @@ import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import {
   ArrowLeftRight,
   ChartPie,
+  HandCoins,
   Landmark,
   LayoutGrid,
   type LucideIcon,
@@ -26,6 +27,7 @@ import { UserMenu } from "./user-menu";
 
 type BudgetPath =
   | "/budgets/$budgetId"
+  | "/budgets/$budgetId/assign"
   | "/budgets/$budgetId/transactions"
   | "/budgets/$budgetId/accounts"
   | "/budgets/$budgetId/settings"
@@ -42,6 +44,7 @@ function useBudgetNav(): NavItem[] {
   const { t } = useTranslation();
   return [
     { label: t("nav.budget"), icon: Wallet, to: "/budgets/$budgetId", exact: true },
+    { label: t("nav.assign"), icon: HandCoins, to: "/budgets/$budgetId/assign" },
     { label: t("nav.transactions"), icon: ArrowLeftRight, to: "/budgets/$budgetId/transactions" },
     { label: t("nav.accounts"), icon: Landmark, to: "/budgets/$budgetId/accounts", exact: true },
     { label: t("nav.reports"), icon: ChartPie, to: "/budgets/$budgetId/reports" },
@@ -127,7 +130,7 @@ function MobileNav({ budgetId }: { budgetId?: string }) {
   const quickAdd = useQuickAdd();
   const navigate = useNavigate();
   const { data: accounts } = useQuery({ ...accountsQuery(budgetId ?? ""), enabled: !!budgetId });
-  const item = "flex flex-1 flex-col items-center gap-0.5 py-2 text-[11px] text-muted-foreground";
+  const item = "flex flex-1 flex-col items-center gap-0.5 py-1.5 text-[10px] text-muted-foreground";
   const active = { className: "text-primary" };
 
   if (!budgetId) {
@@ -185,10 +188,10 @@ function MobileNav({ budgetId }: { budgetId?: string }) {
           <button
             type="button"
             onClick={add}
-            className="-mt-5 flex size-14 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg active:scale-95"
+            className="-mt-4 flex size-12 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg active:scale-95"
             aria-label={t("transactions.add")}
           >
-            <Plus className="size-7" />
+            <Plus className="size-6" />
           </button>
         )}
       </div>
@@ -249,7 +252,7 @@ export function AppShell({ me, children }: { me: UserDto; children: ReactNode })
         </aside>
 
         {/* Mobile top bar */}
-        <header className="sticky top-0 z-30 flex items-center justify-between gap-2 border-b bg-background/95 px-3 py-2 backdrop-blur md:hidden">
+        <header className="sticky top-0 z-30 flex items-center justify-between gap-2 border-b bg-background/95 px-3 py-1.5 backdrop-blur md:hidden">
           <div className="flex min-w-0 items-center gap-1">
             <Link to="/budgets" aria-label="Envelopr">
               <Logo withText={false} />
@@ -259,7 +262,7 @@ export function AppShell({ me, children }: { me: UserDto; children: ReactNode })
           <UserMenu me={me} />
         </header>
 
-        <main className="mx-auto w-full max-w-6xl min-w-0 px-4 pt-6 pb-28 md:px-8 md:pt-9 md:pb-10">
+        <main className="mx-auto w-full max-w-6xl min-w-0 px-3 pt-3 pb-24 sm:px-4 md:px-8 md:pt-7 md:pb-10">
           <PendingSync me={me} />
           {children}
         </main>

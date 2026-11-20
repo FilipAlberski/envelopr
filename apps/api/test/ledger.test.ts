@@ -1035,3 +1035,42 @@ describe("offline submissions", () => {
     expect(foreign.statusCode).toBe(409);
   });
 });
+
+describe("quick budgeting", () => {
+  it("sets many assignments at once with version checks", async () => {
+    await createAccount({ name: "Konto", startingBalance: 100000, startingDate: "2026-11-01" });
+    const food = await createCategory("Codzienne", "Jedzenie");
+    const bills = await createCategory("Opłaty", "Prąd");
+    await ok("PATCH", "/months/2026-11", [{ categoryId: food, assigned: 10000, version: null }]);
+    const before = await ok<BudgetMonthDto>("GET", "/months/2026-11");
+    const path = "/months/2026-11/assignments";
+    const changes = [
+      { categoryId: food, assigned: 30000, version: before.categories[food]?.version ?? null },
+      { categoryId: bills, assigned: 20000, version: null },
+    ];
+    expect((await call("PUT", path, { changes })).status).toBe(204);
+    expect(await ok<BudgetMonthDto>("GET", "/months/2026-11")).toMatchObject({
+      readyToAssign: 50000,
+      categories: { [food]: { assigned: 30000 }, [bills]: { assigned: 20000 } },
+    });
+
+    // A stale version rejects the whole batch.
+    const stale = await call<{ error: string }>("PUT", path, { changes });
+    expect(stale.status).toBe(409);
+    expect(stale.body.error).toBe("assignment_conflict");
+    expect((await call("PUT", path, { changes: [changes[0], changes[0]] })).status).toBe(400);
+
+    const groups = await ok<CategoryGroupDto[]>("GET", "/categories");
+    const inflow = groups.flatMap((g) => g.categories).find((c) => c.systemKind === "inflow");
+    const system = [{ categoryId: inflow?.id, assigned: 1, version: null }];
+    expect((await call("PUT", path, { changes: system })).status).toBe(404);
+
+    const { entries } = await ok<{ entries: BudgetAuditEntryDto[] }>("GET", "/audit");
+    expect(entries.some((entry) => entry.action === "assignment.bulk")).toBe(true);
+
+    const token = await t.invite(cookie);
+    const viewer = await t.register("Ola", "viewer@example.com", { inviteToken: token });
+    await ok("POST", "/members", { email: "viewer@example.com", role: "viewer" });
+    expect((await call("PUT", path, { changes }, viewer.cookie)).status).toBe(403);
+  });
+});

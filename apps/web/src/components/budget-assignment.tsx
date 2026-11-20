@@ -14,6 +14,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { currentLocale } from "@/i18n";
+import { useMoney } from "@/lib/ledger";
+import { cn } from "@/lib/utils";
 
 type CategoryMonth = BudgetMonthDto["categories"][string];
 
@@ -22,11 +24,13 @@ export function AssignedInput({
   value,
   currency,
   save,
+  className,
 }: {
   category: CategoryDto;
   value: CategoryMonth;
   currency: string;
   save: (changes: UpdateAssignmentsInput) => Promise<void>;
+  className?: string;
 }) {
   const { t } = useTranslation();
   const [draft, setDraft] = useState<{ text: string; assigned: number; version: string | null }>();
@@ -57,7 +61,7 @@ export function AssignedInput({
       aria-invalid={invalid}
       title={invalid ? t("categories.invalidAmount") : undefined}
       data-budget-assignment=""
-      className="h-8 px-1.5"
+      className={cn("h-8 px-1.5", className)}
       readOnly={pending}
       value={draft?.text ?? display}
       onFocus={(event) => event.currentTarget.select()}
@@ -180,6 +184,124 @@ export function MoveMoneyDialog({
           </Button>
           <Button type="submit" disabled={!valid || pending}>
             {t("categories.move")}
+          </Button>
+        </div>
+      </form>
+    </ResponsiveModal>
+  );
+}
+
+const FROM_READY_TO_ASSIGN = "ready-to-assign";
+
+/**
+ * Covers a category's overspending with money from Ready to Assign or from another category
+ * that has money available (like "Cover overspending" in YNAB).
+ */
+export function CoverOverspendingDialog({
+  budgetId,
+  target,
+  categories,
+  month,
+  currency,
+  save,
+  onClose,
+}: {
+  budgetId: string;
+  target: CategoryDto;
+  categories: CategoryDto[];
+  month: BudgetMonthDto;
+  currency: string;
+  save: (changes: UpdateAssignmentsInput) => Promise<void>;
+  onClose: () => void;
+}) {
+  const { t } = useTranslation();
+  const format = useMoney(budgetId);
+  const [snapshot] = useState(month);
+  const to = snapshot.categories[target.id];
+  const missing = Math.max(0, -(to?.available ?? 0));
+  const sources = categories.filter(
+    (category) =>
+      category.id !== target.id && (snapshot.categories[category.id]?.available ?? 0) > 0,
+  );
+  const [sourceId, setSourceId] = useState(FROM_READY_TO_ASSIGN);
+  const [amount, setAmount] = useState(formatAmountInput(missing, currency, currentLocale()));
+  const [pending, setPending] = useState(false);
+  const from = sourceId === FROM_READY_TO_ASSIGN ? null : snapshot.categories[sourceId];
+  const minor = parseAmountInput(amount, currency);
+  const tooMuch = from !== null && minor !== null && minor > (from?.available ?? 0);
+  const valid =
+    to !== undefined &&
+    minor !== null &&
+    Number.isSafeInteger(minor) &&
+    minor > 0 &&
+    !tooMuch &&
+    (sourceId === FROM_READY_TO_ASSIGN || from !== undefined);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!valid || pending || !to || minor === null) return;
+    setPending(true);
+    try {
+      const raise = { categoryId: target.id, assigned: to.assigned + minor, version: to.version };
+      await save(
+        from
+          ? [
+              { categoryId: sourceId, assigned: from.assigned - minor, version: from.version },
+              raise,
+            ]
+          : [raise],
+      );
+      onClose();
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <ResponsiveModal
+      open
+      onOpenChange={(open) => !open && onClose()}
+      title={`${t("assign.coverTitle")} · ${target.name}`}
+    >
+      <form className="grid gap-4 pb-2" onSubmit={submit}>
+        <p className="text-sm text-muted-foreground">
+          {t("assign.overspentBy")}{" "}
+          <Money budgetId={budgetId} value={-missing} className="font-semibold" />
+        </p>
+        <div className="grid gap-1.5">
+          <Label htmlFor="cover-source">{t("assign.coverFrom")}</Label>
+          <Select value={sourceId} onValueChange={setSourceId}>
+            <SelectTrigger id="cover-source" className="w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={FROM_READY_TO_ASSIGN}>
+                {t("ledger.readyToAssign")} · {format(snapshot.readyToAssign)}
+              </SelectItem>
+              {sources.map((category) => (
+                <SelectItem key={category.id} value={category.id}>
+                  {category.name} · {format(snapshot.categories[category.id]?.available ?? 0)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="grid gap-1.5">
+          <Label htmlFor="cover-amount">{t("transactions.amount")}</Label>
+          <MoneyInput
+            id="cover-amount"
+            value={amount}
+            aria-invalid={tooMuch}
+            onChange={(event) => setAmount(event.target.value)}
+          />
+          {tooMuch && <p className="text-xs text-destructive">{t("assign.notEnough")}</p>}
+        </div>
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="ghost" onClick={onClose}>
+            {t("common.cancel")}
+          </Button>
+          <Button type="submit" disabled={!valid || pending}>
+            {t("assign.cover")}
           </Button>
         </div>
       </form>

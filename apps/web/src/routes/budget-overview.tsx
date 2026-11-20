@@ -1,5 +1,6 @@
 import {
   addMonths,
+  type BudgetMonthDto,
   budgetPermissions,
   type CategoryDto,
   type CategoryGroupDto,
@@ -10,9 +11,11 @@ import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
   Check,
+  ChevronRight,
   Eye,
   EyeOff,
   GripVertical,
+  HandCoins,
   MoreHorizontal,
   Pencil,
   Plus,
@@ -25,7 +28,11 @@ import { type DragEvent, type FormEvent, type ReactNode, useState } from "react"
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { AccountDialog } from "@/components/account-dialog";
-import { AssignedInput, MoveMoneyDialog } from "@/components/budget-assignment";
+import {
+  AssignedInput,
+  CoverOverspendingDialog,
+  MoveMoneyDialog,
+} from "@/components/budget-assignment";
 import { CategoryGoalDialog, GoalProgress } from "@/components/category-goal";
 import { Money } from "@/components/money";
 import { MonthSwitcher } from "@/components/month-switcher";
@@ -52,6 +59,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useHotkey } from "@/hooks/use-hotkey";
+import { useMediaQuery } from "@/hooks/use-media-query";
 import { ApiError, errorMessage } from "@/lib/api";
 import {
   accountsQuery,
@@ -214,6 +222,127 @@ function DeleteCategoryDialog({
 // Getting started
 // ---------------------------------------------------------------------------
 
+/** Phone layout: name and Available; tapping opens the amounts and actions (like YNAB). */
+function MobileCategoryRow({
+  budgetId,
+  category,
+  value,
+  spent,
+  activityLabel,
+  canEdit,
+  canMove,
+  currency,
+  save,
+  onMove,
+  onCover,
+  menu,
+}: {
+  budgetId: string;
+  category: CategoryDto;
+  value: BudgetMonthDto["categories"][string] | undefined;
+  spent: number;
+  activityLabel: string;
+  canEdit: boolean;
+  canMove: boolean;
+  currency: string;
+  save: (changes: UpdateAssignmentsInput) => Promise<void>;
+  onMove: () => void;
+  onCover: () => void;
+  menu: ReactNode;
+}) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const available = value?.available ?? 0;
+  const panelId = `category-${category.id}`;
+  return (
+    <li className={cn(category.hidden && "opacity-60", open && "bg-muted/30")}>
+      <button
+        type="button"
+        className="flex w-full items-center gap-3 px-3 py-2.5 text-left"
+        aria-expanded={open}
+        aria-controls={panelId}
+        onClick={() => setOpen((previous) => !previous)}
+      >
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-sm font-medium">{category.name}</span>
+          {category.monthlyGoal && value && (
+            <progress
+              className="mt-1 block h-1 w-full accent-primary"
+              max={category.monthlyGoal}
+              value={Math.min(category.monthlyGoal, Math.max(0, value.assigned))}
+              aria-hidden="true"
+            />
+          )}
+        </span>
+        <span
+          className={cn(
+            "flex shrink-0 items-center gap-1 rounded-full px-2.5 py-0.5 text-sm font-semibold",
+            available > 0 &&
+              "bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300",
+            available === 0 && "bg-muted text-muted-foreground",
+            available < 0 && "bg-destructive/10 text-destructive",
+          )}
+        >
+          {available < 0 && <TriangleAlert className="size-3.5" aria-hidden="true" />}
+          <Money budgetId={budgetId} value={available} colored={false} />
+        </span>
+      </button>
+      {open && value && (
+        <div id={panelId} className="grid gap-2 px-3 pb-3">
+          <div className="grid grid-cols-2 items-center gap-x-3 gap-y-1.5 text-sm">
+            <span className="text-muted-foreground">{t("categories.assigned")}</span>
+            {canEdit ? (
+              <AssignedInput
+                category={category}
+                value={value}
+                currency={currency}
+                save={save}
+                className="h-9"
+              />
+            ) : (
+              <Money budgetId={budgetId} value={value.assigned} className="text-right" />
+            )}
+            <span className="text-muted-foreground">{activityLabel}</span>
+            <Money budgetId={budgetId} value={spent} className="pr-1.5 text-right" />
+          </div>
+          {category.monthlyGoal && (
+            <GoalProgress
+              budgetId={budgetId}
+              goal={category.monthlyGoal}
+              assigned={value.assigned}
+            />
+          )}
+          {canEdit && (
+            <div className="flex items-center justify-end gap-2">
+              {available < 0 && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  aria-label={`${t("assign.coverTitle")} · ${category.name}`}
+                  onClick={onCover}
+                >
+                  {t("assign.cover")}
+                </Button>
+              )}
+              {available > 0 && canMove && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  aria-label={`${t("categories.move")} · ${category.name}`}
+                  onClick={onMove}
+                >
+                  {t("categories.move")}
+                </Button>
+              )}
+              {menu}
+            </div>
+          )}
+        </div>
+      )}
+    </li>
+  );
+}
+
 function GetStarted({
   budgetId,
   hasAccounts,
@@ -307,6 +436,7 @@ export function BudgetOverviewPage({ budgetId }: { budgetId: string }) {
   const monthly = monthQuery.data;
   const updateAssignments = useUpdateAssignments(budgetId, month);
   const [moveFrom, setMoveFrom] = useState<CategoryDto | null>(null);
+  const [coverFor, setCoverFor] = useState<CategoryDto | null>(null);
   const mutations = useCategoryMutations(budgetId);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [deleting, setDeleting] = useState<CategoryDto | null>(null);
@@ -314,6 +444,7 @@ export function BudgetOverviewPage({ budgetId }: { budgetId: string }) {
   const [dragging, setDragging] = useState<string | null>(null);
   const [showHidden, setShowHidden] = useState(false);
   const { canEdit } = budgetPermissions(budget.role);
+  const isWide = useMediaQuery("(min-width: 640px)");
 
   function changeMonth(delta: number) {
     setPeriod((previous) => ({
@@ -321,9 +452,18 @@ export function BudgetOverviewPage({ budgetId }: { budgetId: string }) {
       direction: delta < 0 ? "previous" : "next",
     }));
     setMoveFrom(null);
+    setCoverFor(null);
   }
-  useHotkey("ArrowLeft", () => changeMonth(-1), !moveFrom && !dialog && !deleting && !goal);
-  useHotkey("ArrowRight", () => changeMonth(1), !moveFrom && !dialog && !deleting && !goal);
+  useHotkey(
+    "ArrowLeft",
+    () => changeMonth(-1),
+    !moveFrom && !coverFor && !dialog && !deleting && !goal,
+  );
+  useHotkey(
+    "ArrowRight",
+    () => changeMonth(1),
+    !moveFrom && !coverFor && !dialog && !deleting && !goal,
+  );
 
   async function saveAssignments(changes: UpdateAssignmentsInput) {
     try {
@@ -401,8 +541,8 @@ export function BudgetOverviewPage({ budgetId }: { budgetId: string }) {
 
   return (
     <>
-      <header className="mb-5 flex flex-wrap items-end justify-between gap-x-6 gap-y-3 sm:mb-7">
-        <h1 className="min-w-0 break-words font-serif text-4xl leading-tight tracking-tight sm:text-5xl">
+      <header className="mb-3 flex items-center justify-between gap-3 sm:mb-5">
+        <h1 className="min-w-0 truncate font-serif text-2xl leading-tight tracking-tight sm:text-3xl">
           {budget.name}
         </h1>
         <div className="rounded-2xl border bg-card p-0.5 shadow-xs">
@@ -413,25 +553,44 @@ export function BudgetOverviewPage({ budgetId }: { budgetId: string }) {
       <section
         key={month}
         data-direction={direction}
-        className="budget-summary relative isolate mb-6 overflow-hidden rounded-3xl p-5 text-white shadow-sm sm:p-7"
+        className="budget-summary relative isolate mb-4 overflow-hidden rounded-2xl px-4 py-3.5 text-white shadow-sm sm:mb-6 sm:px-6 sm:py-5"
       >
-        <div className="relative grid items-end gap-5 sm:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] sm:gap-6">
+        <div className="relative grid items-end gap-3 sm:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] sm:gap-6">
           <div className="min-w-0">
-            <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold text-emerald-100">
+            <h2 className="mb-1 flex items-center gap-2 text-xs font-semibold text-emerald-100 sm:mb-2 sm:text-sm">
               <Wallet className="size-4" aria-hidden="true" />
               {t("ledger.readyToAssign")}
             </h2>
             {monthly ? (
-              <Money
-                budgetId={budgetId}
-                key={monthly.readyToAssign}
-                value={monthly.readyToAssign}
-                colored={false}
-                className={cn(
-                  "budget-balance-change block max-w-full overflow-x-auto text-4xl leading-tight font-semibold tracking-tight sm:text-5xl",
-                  monthly.readyToAssign < 0 && "text-orange-200",
-                )}
-              />
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 sm:justify-start sm:gap-x-4">
+                <Link
+                  to="/budgets/$budgetId/assign"
+                  params={{ budgetId }}
+                  search={{ month }}
+                  className="block min-w-0 max-w-full rounded-lg transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-white"
+                >
+                  <Money
+                    budgetId={budgetId}
+                    key={monthly.readyToAssign}
+                    value={monthly.readyToAssign}
+                    colored={false}
+                    className={cn(
+                      "budget-balance-change block max-w-full overflow-x-auto text-3xl leading-tight font-semibold tracking-tight sm:text-4xl",
+                      monthly.readyToAssign < 0 && "text-orange-200",
+                    )}
+                  />
+                </Link>
+                <Link
+                  to="/budgets/$budgetId/assign"
+                  params={{ budgetId }}
+                  search={{ month }}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-sm font-semibold text-white transition-colors hover:bg-white/25 focus-visible:outline-2 focus-visible:outline-white"
+                >
+                  <HandCoins className="size-4" aria-hidden="true" />
+                  {t("assign.open")}
+                  <ChevronRight className="size-4" aria-hidden="true" />
+                </Link>
+              </div>
             ) : monthQuery.isError ? (
               <Button
                 variant="outline"
@@ -454,10 +613,10 @@ export function BudgetOverviewPage({ budgetId }: { budgetId: string }) {
             )}
           </div>
           {totals && (
-            <dl className="grid min-w-0 grid-cols-2 gap-3 border-t border-white/20 pt-4 sm:border-t-0 sm:border-l sm:pt-0 sm:pl-6">
+            <dl className="grid min-w-0 grid-cols-2 gap-3 border-t border-white/20 pt-2.5 sm:border-t-0 sm:border-l sm:pt-0 sm:pl-6">
               <div className="min-w-0">
                 <dt className="text-xs text-emerald-100 sm:text-sm">{t("categories.assigned")}</dt>
-                <dd className="overflow-x-auto text-lg font-semibold">
+                <dd className="overflow-x-auto text-base font-semibold sm:text-lg">
                   <Money budgetId={budgetId} value={totals.assigned} colored={false} />
                 </dd>
               </div>
@@ -465,7 +624,7 @@ export function BudgetOverviewPage({ budgetId }: { budgetId: string }) {
                 <dt className="text-xs text-emerald-100 sm:text-sm">{t("ledger.overBudget")}</dt>
                 <dd
                   className={cn(
-                    "flex items-baseline gap-1 overflow-x-auto text-lg font-semibold",
+                    "flex items-baseline gap-1 overflow-x-auto text-base font-semibold sm:text-lg",
                     totals.overspent > 0 && "text-orange-200",
                   )}
                 >
@@ -500,7 +659,7 @@ export function BudgetOverviewPage({ budgetId }: { budgetId: string }) {
         </Link>
       )}
 
-      <div className="budget-categories grid gap-4">
+      <div className="budget-categories grid gap-3 sm:gap-4">
         {overviewGroups.map((group) => {
           const categories = group.categories.filter((c) => showHidden || !c.hidden);
           const activityLabel = t(
@@ -511,13 +670,13 @@ export function BudgetOverviewPage({ budgetId }: { budgetId: string }) {
             <section
               key={group.id}
               className={cn(
-                "budget-group overflow-hidden rounded-2xl border bg-card shadow-xs",
+                "budget-group overflow-hidden rounded-xl border bg-card shadow-xs",
                 group.hidden && "opacity-60",
               )}
             >
               {/* biome-ignore lint/a11y/noStaticElementInteractions: the drop target has an equivalent keyboard command in each category menu */}
               <header
-                className="flex items-center gap-2 border-b bg-muted/65 px-3 py-2.5 sm:px-4"
+                className="flex items-center gap-2 border-b bg-muted/65 px-3 py-1.5 sm:px-4 sm:py-2"
                 onDragOver={!group.isSystem && canEdit ? dragOver : undefined}
                 onDrop={
                   !group.isSystem && canEdit ? (event) => drop(event, group.id, null) : undefined
@@ -582,7 +741,7 @@ export function BudgetOverviewPage({ budgetId }: { budgetId: string }) {
                   </DropdownMenu>
                 )}
               </header>
-              <div className="grid grid-cols-[minmax(0,1.4fr)_repeat(3,minmax(0,1fr))_1.75rem] items-center gap-1 px-2 py-2 text-right text-xs text-muted-foreground sm:grid-cols-[minmax(0,1fr)_repeat(3,minmax(0,6.5rem))_1.75rem] sm:gap-2 sm:px-4">
+              <div className="hidden grid-cols-[minmax(0,1.4fr)_repeat(3,minmax(0,1fr))_1.75rem] items-center gap-1 px-2 py-2 text-right text-xs sm:grid text-muted-foreground sm:grid-cols-[minmax(0,1fr)_repeat(3,minmax(0,6.5rem))_1.75rem] sm:gap-2 sm:px-4">
                 <span />
                 <span>{t("categories.assigned")}</span>
                 <span>{activityLabel}</span>
@@ -591,6 +750,105 @@ export function BudgetOverviewPage({ budgetId }: { budgetId: string }) {
               <ul className="budget-rows divide-y">
                 {categories.map((category, index) => {
                   const categoryMonth = monthly?.categories[category.id];
+                  const menu =
+                    canEdit && !group.isSystem ? (
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="size-7"
+                            aria-label={category.name}
+                          >
+                            <MoreHorizontal />
+                          </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end">
+                          <DropdownMenuItem
+                            onSelect={() => setDialog({ kind: "renameCategory", category })}
+                          >
+                            <Pencil /> {t("categories.rename")}
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            onSelect={() =>
+                              run(
+                                mutations.updateCategory.mutateAsync({
+                                  id: category.id,
+                                  hidden: !category.hidden,
+                                }),
+                              )
+                            }
+                          >
+                            {category.hidden ? <Eye /> : <EyeOff />}
+                            {category.hidden ? t("categories.show") : t("categories.hide")}
+                          </DropdownMenuItem>
+                          <DropdownMenuItem onSelect={() => setGoal(category)}>
+                            <Target /> {t("goals.title")}
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            disabled={index === 0}
+                            onSelect={() =>
+                              reorder(category.id, group.id, categories[index - 1]?.id ?? null)
+                            }
+                          >
+                            {t("goals.moveUp")}
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            disabled={index === categories.length - 1}
+                            onSelect={() =>
+                              reorder(category.id, group.id, categories[index + 2]?.id ?? null)
+                            }
+                          >
+                            {t("goals.moveDown")}
+                          </DropdownMenuItem>
+                          {userGroups.length > 1 && (
+                            <DropdownMenuSub>
+                              <DropdownMenuSubTrigger>
+                                {t("goals.moveToGroup")}
+                              </DropdownMenuSubTrigger>
+                              <DropdownMenuSubContent>
+                                {userGroups
+                                  .filter((other) => other.id !== group.id)
+                                  .map((other) => (
+                                    <DropdownMenuItem
+                                      key={other.id}
+                                      onSelect={() => reorder(category.id, other.id, null)}
+                                    >
+                                      {other.name}
+                                    </DropdownMenuItem>
+                                  ))}
+                              </DropdownMenuSubContent>
+                            </DropdownMenuSub>
+                          )}
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem
+                            className="text-destructive focus:text-destructive"
+                            onSelect={() => setDeleting(category)}
+                          >
+                            <Trash2 /> {t("categories.deleteCategory")}
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    ) : null;
+                  if (!isWide) {
+                    return (
+                      <MobileCategoryRow
+                        key={`${month}:${category.id}`}
+                        budgetId={budgetId}
+                        category={category}
+                        value={categoryMonth}
+                        spent={spent(category.id)}
+                        activityLabel={activityLabel}
+                        canEdit={canEdit}
+                        canMove={moveCategories.length > 1}
+                        currency={budget.currency}
+                        save={saveAssignments}
+                        onMove={() => setMoveFrom(category)}
+                        onCover={() => setCoverFor(category)}
+                        menu={menu}
+                      />
+                    );
+                  }
                   return (
                     <li
                       key={`${month}:${category.id}`}
@@ -655,7 +913,17 @@ export function BudgetOverviewPage({ budgetId }: { budgetId: string }) {
                         className="text-right"
                       />
                       {categoryMonth ? (
-                        canEdit && categoryMonth.available > 0 && moveCategories.length > 1 ? (
+                        canEdit && categoryMonth.available < 0 ? (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="justify-self-end rounded-full bg-destructive/10 px-1.5 font-semibold text-xs text-destructive hover:bg-destructive/20 sm:px-2.5 sm:text-sm"
+                            aria-label={`${t("assign.coverTitle")} · ${category.name}`}
+                            onClick={() => setCoverFor(category)}
+                          >
+                            <Money budgetId={budgetId} value={categoryMonth.available} />
+                          </Button>
+                        ) : canEdit && categoryMonth.available > 0 && moveCategories.length > 1 ? (
                           <Button
                             variant="ghost"
                             size="sm"
@@ -678,85 +946,7 @@ export function BudgetOverviewPage({ budgetId }: { budgetId: string }) {
                       ) : (
                         <span />
                       )}
-                      {canEdit && !group.isSystem && (
-                        <DropdownMenu>
-                          <DropdownMenuTrigger asChild>
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              className="size-7"
-                              aria-label={category.name}
-                            >
-                              <MoreHorizontal />
-                            </Button>
-                          </DropdownMenuTrigger>
-                          <DropdownMenuContent align="end">
-                            <DropdownMenuItem
-                              onSelect={() => setDialog({ kind: "renameCategory", category })}
-                            >
-                              <Pencil /> {t("categories.rename")}
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                              onSelect={() =>
-                                run(
-                                  mutations.updateCategory.mutateAsync({
-                                    id: category.id,
-                                    hidden: !category.hidden,
-                                  }),
-                                )
-                              }
-                            >
-                              {category.hidden ? <Eye /> : <EyeOff />}
-                              {category.hidden ? t("categories.show") : t("categories.hide")}
-                            </DropdownMenuItem>
-                            <DropdownMenuItem onSelect={() => setGoal(category)}>
-                              <Target /> {t("goals.title")}
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                              disabled={index === 0}
-                              onSelect={() =>
-                                reorder(category.id, group.id, categories[index - 1]?.id ?? null)
-                              }
-                            >
-                              {t("goals.moveUp")}
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                              disabled={index === categories.length - 1}
-                              onSelect={() =>
-                                reorder(category.id, group.id, categories[index + 2]?.id ?? null)
-                              }
-                            >
-                              {t("goals.moveDown")}
-                            </DropdownMenuItem>
-                            {userGroups.length > 1 && (
-                              <DropdownMenuSub>
-                                <DropdownMenuSubTrigger>
-                                  {t("goals.moveToGroup")}
-                                </DropdownMenuSubTrigger>
-                                <DropdownMenuSubContent>
-                                  {userGroups
-                                    .filter((other) => other.id !== group.id)
-                                    .map((other) => (
-                                      <DropdownMenuItem
-                                        key={other.id}
-                                        onSelect={() => reorder(category.id, other.id, null)}
-                                      >
-                                        {other.name}
-                                      </DropdownMenuItem>
-                                    ))}
-                                </DropdownMenuSubContent>
-                              </DropdownMenuSub>
-                            )}
-                            <DropdownMenuSeparator />
-                            <DropdownMenuItem
-                              className="text-destructive focus:text-destructive"
-                              onSelect={() => setDeleting(category)}
-                            >
-                              <Trash2 /> {t("categories.deleteCategory")}
-                            </DropdownMenuItem>
-                          </DropdownMenuContent>
-                        </DropdownMenu>
-                      )}
+                      {menu}
                       {category.monthlyGoal && categoryMonth && (
                         <GoalProgress
                           budgetId={budgetId}
@@ -799,6 +989,17 @@ export function BudgetOverviewPage({ budgetId }: { budgetId: string }) {
         </div>
       </div>
 
+      {coverFor && monthly && (
+        <CoverOverspendingDialog
+          budgetId={budgetId}
+          target={coverFor}
+          categories={moveCategories}
+          month={monthly}
+          currency={budget.currency}
+          save={saveAssignments}
+          onClose={() => setCoverFor(null)}
+        />
+      )}
       {moveFrom && monthly && (
         <MoveMoneyDialog
           budgetId={budgetId}

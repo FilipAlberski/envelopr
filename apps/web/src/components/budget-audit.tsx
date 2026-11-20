@@ -13,6 +13,7 @@ const actions = {
   "account.update": "accountUpdated",
   "assignment.move": "moneyMoved",
   "assignment.update": "assignmentUpdated",
+  "assignment.bulk": "assignmentsBulk",
   "budget.create": "budgetCreated",
   "budget.update": "budgetUpdated",
   "category.create": "categoryCreated",

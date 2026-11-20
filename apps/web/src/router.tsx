@@ -1,3 +1,4 @@
+import { currentMonth, isMonth } from "@envelopr/shared";
 import type { QueryClient } from "@tanstack/react-query";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import {
@@ -233,6 +234,23 @@ const budgetIndexRoute = createRoute({
   });
 });
 
+const assignRoute = createRoute({
+  getParentRoute: () => budgetRoute,
+  path: "/assign",
+  validateSearch: (search: Record<string, unknown>): { month?: string } => ({
+    month: typeof search.month === "string" && isMonth(search.month) ? search.month : undefined,
+  }),
+}).lazy(async () => {
+  const { BudgetAssignPage } = await import("@/routes/budget-assign");
+  return createLazyRoute("/app/budgets/$budgetId/assign")({
+    component: function AssignRoute() {
+      const { budgetId } = assignRoute.useParams();
+      const { month } = assignRoute.useSearch();
+      return <BudgetAssignPage budgetId={budgetId} initialMonth={month ?? currentMonth()} />;
+    },
+  });
+});
+
 const transactionsRoute = createRoute({
   getParentRoute: () => budgetRoute,
   path: "/transactions",
@@ -331,6 +349,7 @@ const routeTree = rootRoute.addChildren([
     budgetsRoute,
     budgetRoute.addChildren([
       budgetIndexRoute,
+      assignRoute,
       transactionsRoute,
       accountsRoute,
       accountRoute,
