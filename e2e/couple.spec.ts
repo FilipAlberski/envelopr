@@ -91,9 +91,14 @@ test("a couple sets up a shared budget with equal permissions", async ({ page, b
   await ola.goto("/");
   await expect(ola).toHaveURL(budgetUrl.replace(/^https?:\/\/[^/]+/, "http://localhost:3100"));
   await ola.screenshot({ path: `${shots}/07-mobile-budget.png`, animations: "disabled" });
+  // "More" on a phone is a menu; each item opens its own screen.
   await ola.getByRole("link", { name: "Więcej" }).click();
+  await ola.screenshot({ path: `${shots}/08-mobile-more.png` });
+  await ola.getByRole("link", { name: /Osoby z dostępem/ }).click();
   await expect(ola.getByText("filip@example.com")).toBeVisible();
-  await ola.screenshot({ path: `${shots}/08-mobile-settings.png`, fullPage: true });
+  await ola.screenshot({ path: `${shots}/08b-mobile-members.png`, fullPage: true });
+  await ola.getByRole("link", { name: "Wróć do menu" }).click();
+  await ola.getByRole("link", { name: /Ustawienia budżetu/ }).click();
 
   // Equal permissions: Ola can rename the budget, Filip sees the change.
   const nameInput = ola.getByLabel("Nazwa");
@@ -353,7 +358,9 @@ test("a couple sets up a shared budget with equal permissions", async ({ page, b
   await ola.goto(`${budgetUrl}/settings`);
   await expect(ola.getByText("Przeniesiono kategorię")).toBeVisible();
   await ola.getByRole("link", { name: "Raporty" }).click();
-  await expect(ola.getByRole("columnheader", { name: "Majątek netto" })).toBeVisible();
+  // Phones get a list instead of a wide table.
+  await expect(ola.getByText("Majątek netto").first()).toBeVisible();
+  await expect(ola.getByRole("table")).toHaveCount(0);
   await ola.screenshot({ path: `${shots}/23-mobile-reports.png`, fullPage: true });
 
   const monthSwitcher = ola.getByRole("group", { name: "Ostatni miesiąc" });
@@ -365,6 +372,11 @@ test("a couple sets up a shared budget with equal permissions", async ({ page, b
     polishMonth.format(new Date(now.getFullYear(), now.getMonth() - 1, 1)),
   );
   await expect(ola.locator('input[type="month"]')).toHaveCount(0);
+  await ola.goto(`${budgetUrl}/accounts`);
+  await ola.screenshot({ path: `${shots}/23b-mobile-accounts.png` });
+  await ola.getByRole("link", { name: /mBank wspólne/ }).click();
+  await expect(ola.getByText("Rozliczone", { exact: true })).toBeVisible();
+  await ola.screenshot({ path: `${shots}/23c-mobile-account.png` });
 
   // Bulk status changes in the register.
   await page.getByRole("link", { name: "Transakcje" }).click();

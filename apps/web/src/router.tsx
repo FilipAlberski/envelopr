@@ -318,6 +318,35 @@ const budgetSettingsRoute = createRoute({
   });
 });
 
+const budgetSettingsSectionRoute = createRoute({
+  getParentRoute: () => budgetRoute,
+  path: "/settings/$section",
+  loader: ({ context, params }) =>
+    context.queryClient.ensureQueryData(membersQuery(params.budgetId)),
+}).lazy(async () => {
+  const { BudgetSettingsPage, SETTINGS_SECTIONS } = await import("@/routes/budget-settings");
+  return createLazyRoute("/app/budgets/$budgetId/settings/$section")({
+    component: function BudgetSettingsSectionRoute() {
+      const { budgetId, section } = budgetSettingsSectionRoute.useParams();
+      const known = SETTINGS_SECTIONS.find((name) => name === section);
+      return <BudgetSettingsPage budgetId={budgetId} section={known} />;
+    },
+  });
+});
+
+const moreRoute = createRoute({
+  getParentRoute: () => budgetRoute,
+  path: "/more",
+}).lazy(async () => {
+  const { BudgetMorePage } = await import("@/routes/budget-more");
+  return createLazyRoute("/app/budgets/$budgetId/more")({
+    component: function MoreRoute() {
+      const { budgetId } = moreRoute.useParams();
+      return <BudgetMorePage budgetId={budgetId} />;
+    },
+  });
+});
+
 const settingsRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/settings",
@@ -354,6 +383,8 @@ const routeTree = rootRoute.addChildren([
       accountsRoute,
       accountRoute,
       budgetSettingsRoute,
+      budgetSettingsSectionRoute,
+      moreRoute,
       reportsRoute,
     ]),
     settingsRoute,

@@ -7,12 +7,13 @@ import {
 } from "@envelopr/shared";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { LogOut, Trash2, UserPlus } from "lucide-react";
+import { ChevronLeft, LogOut, Trash2, UserPlus } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { BudgetAudit } from "@/components/budget-audit";
 import { BudgetData } from "@/components/budget-data";
+import { MobileBar } from "@/components/mobile-bar";
 import { PageHeader } from "@/components/page-header";
 import { ScheduledTransactions } from "@/components/scheduled-transactions";
 import {
@@ -338,54 +339,111 @@ function DangerZone({
   );
 }
 
-export function BudgetSettingsPage({ budgetId }: { budgetId: string }) {
+export const SETTINGS_SECTIONS = ["general", "members", "schedules", "data", "history"] as const;
+export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
+
+/**
+ * All budget settings on one page (desktop), or one section of them (phone "More" menu).
+ */
+export function BudgetSettingsPage({
+  budgetId,
+  section,
+}: {
+  budgetId: string;
+  section?: SettingsSection;
+}) {
   const { t } = useTranslation();
   const { data: budget } = useSuspenseQuery(budgetQuery(budgetId));
   const { data: members } = useSuspenseQuery(membersQuery(budgetId));
   const { data: me } = useSuspenseQuery(meQuery);
   const perms = budgetPermissions(budget.role);
+  const show = (part: SettingsSection) => !section || section === part;
 
   return (
     <>
-      <PageHeader
-        title={t("budgetSettings.title")}
-        description={t("budgetSettings.currencyFixed", { currency: budget.currency })}
-        actions={
-          <Button asChild variant="outline">
-            <Link to="/budgets/$budgetId/reports" params={{ budgetId }}>
-              {t("nav.reports")}
-            </Link>
-          </Button>
-        }
-      />
-      <div className="grid gap-6">
-        <RenameCard
-          key={budget.name}
-          budgetId={budgetId}
-          name={budget.name}
-          canEdit={perms.canManageMembers}
+      {section ? (
+        <>
+          <MobileBar
+            title={
+              <span className="flex min-w-0 items-center gap-1">
+                <Button asChild variant="ghost" size="icon-sm" aria-label={t("more.back")}>
+                  <Link to="/budgets/$budgetId/more" params={{ budgetId }}>
+                    <ChevronLeft />
+                  </Link>
+                </Button>
+                <h1 className="truncate text-base font-semibold">{t(`more.items.${section}`)}</h1>
+              </span>
+            }
+          />
+          <h1 className="mb-4 hidden text-2xl font-semibold tracking-tight md:block">
+            {t(`more.items.${section}`)}
+          </h1>
+        </>
+      ) : (
+        <PageHeader
+          title={t("budgetSettings.title")}
+          description={t("budgetSettings.currencyFixed", { currency: budget.currency })}
+          actions={
+            <Button asChild variant="outline" size="sm">
+              <Link to="/budgets/$budgetId/reports" params={{ budgetId }}>
+                {t("nav.reports")}
+              </Link>
+            </Button>
+          }
         />
-        <Card>
-          <CardHeader>
-            <CardTitle>{t("budgetSettings.members")}</CardTitle>
-            <CardDescription>{t("budgetSettings.membersHint")}</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <ul className="divide-y">
-              {members.map((m) => (
-                <MemberRow
-                  key={m.userId}
-                  member={m}
-                  budgetId={budgetId}
-                  isMe={m.userId === me?.id}
-                  canManage={perms.canManageMembers}
-                />
-              ))}
-            </ul>
-            {perms.canManageMembers && <AddMemberForm budgetId={budgetId} />}
-          </CardContent>
-        </Card>
-        {me && (
+      )}
+      <div className="flat-cards-mobile grid gap-3 md:gap-6">
+        {show("general") && (
+          <RenameCard
+            key={budget.name}
+            budgetId={budgetId}
+            name={budget.name}
+            canEdit={perms.canManageMembers}
+          />
+        )}
+        {show("members") && (
+          <Card>
+            <CardHeader>
+              {/* The phone top bar already names the section. */}
+              <CardTitle className={section ? "hidden md:block" : undefined}>
+                {t("budgetSettings.members")}
+              </CardTitle>
+              <CardDescription>{t("budgetSettings.membersHint")}</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <ul className="divide-y">
+                {members.map((m) => (
+                  <MemberRow
+                    key={m.userId}
+                    member={m}
+                    budgetId={budgetId}
+                    isMe={m.userId === me?.id}
+                    canManage={perms.canManageMembers}
+                  />
+                ))}
+              </ul>
+              {perms.canManageMembers && <AddMemberForm budgetId={budgetId} />}
+            </CardContent>
+          </Card>
+        )}
+        {show("data") && (
+          <BudgetData
+            budgetId={budgetId}
+            currency={budget.currency}
+            canEdit={perms.canEdit}
+            canBackup={perms.canManageMembers}
+          />
+        )}
+        {show("schedules") && (
+          <ScheduledTransactions
+            budgetId={budgetId}
+            currency={budget.currency}
+            canEdit={perms.canEdit}
+          />
+        )}
+        {show("history") && <BudgetAudit budgetId={budgetId} />}
+        {/* Destructive actions last, away from everyday settings. */}
+        {me && show("general") && (
           <DangerZone
             budgetId={budgetId}
             name={budget.name}
@@ -393,18 +451,6 @@ export function BudgetSettingsPage({ budgetId }: { budgetId: string }) {
             myId={me.id}
           />
         )}
-        <BudgetData
-          budgetId={budgetId}
-          currency={budget.currency}
-          canEdit={perms.canEdit}
-          canBackup={perms.canManageMembers}
-        />
-        <ScheduledTransactions
-          budgetId={budgetId}
-          currency={budget.currency}
-          canEdit={perms.canEdit}
-        />
-        <BudgetAudit budgetId={budgetId} />
       </div>
     </>
   );

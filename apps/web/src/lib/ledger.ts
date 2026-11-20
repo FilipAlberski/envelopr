@@ -105,10 +105,11 @@ export function amountClass(minor: number) {
 }
 
 /** "listopad 2026" in the UI language. */
-export function formatMonthLabel(month: string) {
-  return new Intl.DateTimeFormat(currentLocale(), { month: "long", year: "numeric" }).format(
-    new Date(`${month}-01T12:00:00`),
-  );
+/** "listopad 2026", or "lis 2026" with the short style (phone top bar). */
+export function formatMonthLabel(month: string, style: "long" | "short" = "long") {
+  return new Intl.DateTimeFormat(currentLocale(), { month: style, year: "numeric" })
+    .format(new Date(`${month}-01T12:00:00`))
+    .replace(".", "");
 }
 
 export function formatDate(date: string, style: "short" | "long" = "short") {

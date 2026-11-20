@@ -8,11 +8,14 @@ export function MonthSwitcher({
   onChange,
   previousDisabled,
   nextDisabled,
+  compact,
 }: {
   month: string;
   onChange: (delta: -1 | 1) => void;
   previousDisabled?: boolean;
   nextDisabled?: boolean;
+  /** Short month name for the phone top bar. */
+  compact?: boolean;
 }) {
   const { t } = useTranslation();
   return (
@@ -26,8 +29,14 @@ export function MonthSwitcher({
       >
         <ChevronLeft />
       </Button>
-      <span className="min-w-28 text-center text-sm font-medium first-letter:uppercase sm:min-w-36 sm:text-base">
-        {formatMonthLabel(month)}
+      <span
+        className={
+          compact
+            ? "min-w-16 text-center text-sm font-medium first-letter:uppercase"
+            : "min-w-28 text-center text-sm font-medium first-letter:uppercase sm:min-w-36 sm:text-base"
+        }
+      >
+        {compact ? formatMonthLabel(month, "short") : formatMonthLabel(month)}
       </span>
       <Button
         variant="ghost"

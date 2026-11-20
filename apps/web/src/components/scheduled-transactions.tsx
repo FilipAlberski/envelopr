@@ -17,12 +17,11 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { NativeSelect } from "@/components/ui/native-select";
 import { currentLocale } from "@/i18n";
 import { api, errorMessage } from "@/lib/api";
 import { formatDate, useLedgerLookups } from "@/lib/ledger";
 import { auditKey, schedulesKey } from "@/lib/queries";
-
-const controlClass = "h-9 min-w-0 rounded-md border bg-background px-2 text-sm";
 
 function ScheduleForm({
   budgetId,
@@ -102,9 +101,8 @@ function ScheduleForm({
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="grid gap-1">
             <Label htmlFor="schedule-account">{t("transactions.account")}</Label>
-            <select
+            <NativeSelect
               id="schedule-account"
-              className={controlClass}
               value={accountId}
               onChange={(e) => setAccountId(e.target.value)}
             >
@@ -114,7 +112,7 @@ function ScheduleForm({
                   {account.name}
                 </option>
               ))}
-            </select>
+            </NativeSelect>
           </div>
           <div className="grid gap-1">
             <Label htmlFor="schedule-amount">{t("transactions.amount")}</Label>
@@ -146,9 +144,8 @@ function ScheduleForm({
           </div>
           <div className="grid gap-1">
             <Label htmlFor="schedule-repeat">{t("schedules.repeat")}</Label>
-            <select
+            <NativeSelect
               id="schedule-repeat"
-              className={controlClass}
               value={interval}
               onChange={(e) => setInterval(e.target.value as ScheduleDto["interval"])}
             >
@@ -157,7 +154,7 @@ function ScheduleForm({
                   {t(`schedules.interval.${value}`)}
                 </option>
               ))}
-            </select>
+            </NativeSelect>
           </div>
           <div className="grid gap-1">
             <Label htmlFor="schedule-payee">{t("transactions.payee")}</Label>
@@ -171,9 +168,8 @@ function ScheduleForm({
           {onBudget && (
             <div className="grid gap-1">
               <Label htmlFor="schedule-category">{t("transactions.category")}</Label>
-              <select
+              <NativeSelect
                 id="schedule-category"
-                className={controlClass}
                 value={categoryId}
                 onChange={(e) => setCategoryId(e.target.value)}
               >
@@ -185,7 +181,7 @@ function ScheduleForm({
                       {lookups.categoryName(c)}
                     </option>
                   ))}
-              </select>
+              </NativeSelect>
             </div>
           )}
         </div>

@@ -16,6 +16,7 @@ import {
   CoverOverspendingDialog,
   MoveMoneyDialog,
 } from "@/components/budget-assignment";
+import { MobileBar } from "@/components/mobile-bar";
 import { Money } from "@/components/money";
 import { MonthSwitcher } from "@/components/month-switcher";
 import { Button } from "@/components/ui/button";
@@ -78,7 +79,7 @@ function ReadyToAssignBar({ budgetId, month }: { budgetId: string; month?: Budge
   return (
     <div
       className={cn(
-        "sticky top-[3.1rem] z-20 -mx-4 mb-4 flex items-center justify-between gap-3 border-y px-4 py-2 shadow-xs backdrop-blur md:top-0 md:mx-0 md:rounded-2xl md:border",
+        "sticky top-12 z-20 -mx-3 -mt-3 mb-3 flex items-center justify-between gap-3 border-b px-4 py-2 shadow-xs backdrop-blur md:top-0 md:mx-0 md:mt-0 md:mb-5 md:rounded-2xl md:border",
         over
           ? "border-destructive/40 bg-destructive/10"
           : done
@@ -211,14 +212,33 @@ export function BudgetAssignPage({
 
   return (
     <>
-      <header className="mb-3 flex items-center justify-between gap-2">
+      <MobileBar
+        title={
+          <span className="flex min-w-0 items-center gap-0.5">
+            <Button asChild variant="ghost" size="icon-sm" aria-label={t("assign.back")}>
+              <Link to="/budgets/$budgetId" params={{ budgetId }}>
+                <ArrowLeft />
+              </Link>
+            </Button>
+            <h1 className="truncate text-base font-semibold">{t("assign.title")}</h1>
+          </span>
+        }
+        actions={
+          <MonthSwitcher
+            month={month}
+            onChange={(delta) => setMonth((m) => addMonths(m, delta))}
+            compact
+          />
+        }
+      />
+      <header className="mb-4 hidden items-center justify-between gap-2 md:flex">
         <div className="flex min-w-0 items-center gap-2">
           <Button asChild variant="ghost" size="icon" aria-label={t("assign.back")}>
             <Link to="/budgets/$budgetId" params={{ budgetId }}>
               <ArrowLeft />
             </Link>
           </Button>
-          <h1 className="font-serif text-2xl tracking-tight sm:text-3xl">{t("assign.title")}</h1>
+          <h1 className="font-serif text-3xl tracking-tight">{t("assign.title")}</h1>
         </div>
         <div className="rounded-2xl border bg-card p-0.5 shadow-xs">
           <MonthSwitcher month={month} onChange={(delta) => setMonth((m) => addMonths(m, delta))} />
@@ -230,7 +250,7 @@ export function BudgetAssignPage({
       {actions.length > 0 && (
         <section
           aria-labelledby="quick-assign"
-          className="mb-4 rounded-xl border bg-card p-3 shadow-xs sm:p-4"
+          className="flat-mobile mb-3 rounded-xl border bg-card p-3 shadow-xs sm:mb-4 sm:p-4"
         >
           <h2 id="quick-assign" className="mb-1 flex items-center gap-2 font-semibold">
             <Zap className="size-4 text-amber-500" aria-hidden="true" />
@@ -264,11 +284,11 @@ export function BudgetAssignPage({
       {categories.length === 0 ? (
         <p className="text-sm text-muted-foreground">{t("assign.empty")}</p>
       ) : (
-        <div className="grid gap-4">
+        <div className="grid gap-3 sm:gap-4">
           {sections.map((section) => (
             <section
               key={section.id}
-              className="overflow-hidden rounded-xl border bg-card shadow-xs"
+              className="flat-mobile overflow-hidden rounded-xl border bg-card shadow-xs"
               aria-label={section.name}
             >
               <div className="grid grid-cols-[minmax(0,1fr)_5.5rem_5.75rem] items-center gap-x-2 border-b bg-muted/65 px-3 py-1.5 sm:grid-cols-[minmax(0,1fr)_8rem_7.5rem] sm:gap-x-3 sm:px-4">

@@ -20,6 +20,7 @@ import { cn } from "@/lib/utils";
 import { AccountDialog } from "./account-dialog";
 import { BudgetSwitcher } from "./budget-switcher";
 import { Logo } from "./logo";
+import { MobileBarProvider, MobileBarSlots } from "./mobile-bar";
 import { Money } from "./money";
 import { PendingSync } from "./pending-sync";
 import { QuickAddProvider, useQuickAdd } from "./quick-add";
@@ -31,6 +32,7 @@ type BudgetPath =
   | "/budgets/$budgetId/transactions"
   | "/budgets/$budgetId/accounts"
   | "/budgets/$budgetId/settings"
+  | "/budgets/$budgetId/more"
   | "/budgets/$budgetId/reports";
 
 interface NavItem {
@@ -205,7 +207,7 @@ function MobileNav({ budgetId }: { budgetId?: string }) {
         {t("nav.accounts")}
       </Link>
       <Link
-        to="/budgets/$budgetId/settings"
+        to="/budgets/$budgetId/more"
         params={{ budgetId }}
         className={item}
         activeProps={active}
@@ -225,49 +227,55 @@ export function AppShell({ me, children }: { me: UserDto; children: ReactNode })
 
   return (
     <QuickAddProvider budgetId={budget ? budgetId : undefined} canEdit={canEdit}>
-      <div className="min-h-dvh md:grid md:grid-cols-[16rem_minmax(0,1fr)]">
-        {/* Desktop sidebar */}
-        <aside className="sticky top-0 hidden h-dvh flex-col gap-5 border-r border-sidebar-border bg-sidebar p-4 md:flex">
-          <Link to="/budgets" className="px-2 py-1">
-            <Logo />
-          </Link>
-          <BudgetSwitcher currentBudgetId={budgetId} className="w-full" />
-          {budgetId && (
-            <>
-              <nav className="grid gap-1" aria-label="Budżet">
-                {nav.map((item) => (
-                  <SidebarLink key={item.label} item={item} budgetId={budgetId} />
-                ))}
-              </nav>
-              {budget && <SidebarAccounts budgetId={budgetId} canEdit={canEdit} />}
-            </>
-          )}
-          <div className="mt-auto flex items-center justify-between gap-2 border-t pt-3">
-            <div className="min-w-0 px-1">
-              <div className="truncate text-sm font-medium">{me.name}</div>
-              <div className="truncate text-xs text-muted-foreground">{me.email}</div>
-            </div>
-            <UserMenu me={me} />
-          </div>
-        </aside>
-
-        {/* Mobile top bar */}
-        <header className="sticky top-0 z-30 flex items-center justify-between gap-2 border-b bg-background/95 px-3 py-1.5 backdrop-blur md:hidden">
-          <div className="flex min-w-0 items-center gap-1">
-            <Link to="/budgets" aria-label="Envelopr">
-              <Logo withText={false} />
+      <MobileBarProvider>
+        <div className="min-h-dvh md:grid md:grid-cols-[16rem_minmax(0,1fr)]">
+          {/* Desktop sidebar */}
+          <aside className="sticky top-0 hidden h-dvh flex-col gap-5 border-r border-sidebar-border bg-sidebar p-4 md:flex">
+            <Link to="/budgets" className="px-2 py-1">
+              <Logo />
             </Link>
-            <BudgetSwitcher currentBudgetId={budgetId} className="max-w-[60vw]" />
-          </div>
-          <UserMenu me={me} />
-        </header>
+            <BudgetSwitcher currentBudgetId={budgetId} className="w-full" />
+            {budgetId && (
+              <>
+                <nav className="grid gap-1" aria-label="Budżet">
+                  {nav.map((item) => (
+                    <SidebarLink key={item.label} item={item} budgetId={budgetId} />
+                  ))}
+                </nav>
+                {budget && <SidebarAccounts budgetId={budgetId} canEdit={canEdit} />}
+              </>
+            )}
+            <div className="mt-auto flex items-center justify-between gap-2 border-t pt-3">
+              <div className="min-w-0 px-1">
+                <div className="truncate text-sm font-medium">{me.name}</div>
+                <div className="truncate text-xs text-muted-foreground">{me.email}</div>
+              </div>
+              <UserMenu me={me} />
+            </div>
+          </aside>
 
-        <main className="mx-auto w-full max-w-6xl min-w-0 px-3 pt-3 pb-24 sm:px-4 md:px-8 md:pt-7 md:pb-10">
-          <PendingSync me={me} />
-          {children}
-        </main>
-        <MobileNav budgetId={budgetId} />
-      </div>
+          {/* Mobile top bar: pages put their title and actions here (see MobileBar). */}
+          <header className="sticky top-0 z-30 flex h-12 items-center gap-1 border-b bg-background/95 px-2 backdrop-blur md:hidden">
+            <MobileBarSlots
+              fallback={
+                <>
+                  <Link to="/budgets" aria-label="Envelopr" className="px-1">
+                    <Logo withText={false} />
+                  </Link>
+                  <BudgetSwitcher currentBudgetId={budgetId} className="max-w-[60vw]" />
+                </>
+              }
+              trailing={budgetId ? undefined : <UserMenu me={me} />}
+            />
+          </header>
+
+          <main className="mx-auto w-full max-w-6xl min-w-0 px-3 pt-3 pb-24 sm:px-4 md:px-8 md:pt-7 md:pb-10">
+            <PendingSync me={me} />
+            {children}
+          </main>
+          <MobileNav budgetId={budgetId} />
+        </div>
+      </MobileBarProvider>
     </QuickAddProvider>
   );
 }

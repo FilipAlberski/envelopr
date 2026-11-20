@@ -6,6 +6,7 @@ import { Money } from "@/components/money";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
+import { NativeSelect } from "@/components/ui/native-select";
 import { api, errorMessage } from "@/lib/api";
 import { accountsQuery, invalidateLedger } from "@/lib/queries";
 import {
@@ -19,7 +20,6 @@ import {
   readStatement,
 } from "@/lib/statement-csv";
 
-const selectClass = "h-9 min-w-0 rounded-md border bg-background px-2 text-sm";
 const limit = 2000;
 
 function StatementImport({ budgetId, currency }: { budgetId: string; currency: string }) {
@@ -113,9 +113,8 @@ function StatementImport({ budgetId, currency }: { budgetId: string; currency: s
       <div className="grid gap-3 sm:grid-cols-2">
         <div className="grid gap-1.5">
           <Label htmlFor="import-account">{t("data.account")}</Label>
-          <select
+          <NativeSelect
             id="import-account"
-            className={selectClass}
             value={target ?? ""}
             disabled={busy}
             onChange={(event) => {
@@ -129,13 +128,12 @@ function StatementImport({ budgetId, currency }: { budgetId: string; currency: s
                 {account.name}
               </option>
             ))}
-          </select>
+          </NativeSelect>
         </div>
         <div className="grid gap-1.5">
           <Label htmlFor="import-preset">{t("data.preset")}</Label>
-          <select
+          <NativeSelect
             id="import-preset"
-            className={selectClass}
             value={preset}
             disabled={busy}
             onChange={(event) => {
@@ -151,7 +149,7 @@ function StatementImport({ budgetId, currency }: { budgetId: string; currency: s
                 {t(`data.presets.${value}`)}
               </option>
             ))}
-          </select>
+          </NativeSelect>
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-2">
@@ -179,9 +177,8 @@ function StatementImport({ budgetId, currency }: { budgetId: string; currency: s
             {fields.map((field) => (
               <div key={field} className="grid min-w-0 gap-1.5">
                 <Label htmlFor={`csv-${field}`}>{t(`data.fields.${field}`)}</Label>
-                <select
+                <NativeSelect
                   id={`csv-${field}`}
-                  className={selectClass}
                   value={mapping[field] ?? ""}
                   disabled={busy}
                   onChange={(event) => {
@@ -200,7 +197,7 @@ function StatementImport({ budgetId, currency }: { budgetId: string; currency: s
                       {index + 1}. {name}
                     </option>
                   ))}
-                </select>
+                </NativeSelect>
               </div>
             ))}
           </div>

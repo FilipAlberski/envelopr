@@ -245,3 +245,14 @@
     transform: translateX(100%);
   }
 }
+
+/* Phones: sections run edge to edge like native lists instead of floating cards. */
+@media (max-width: 767px) {
+  .flat-mobile,
+  .flat-cards-mobile > [data-slot="card"] {
+    margin-inline: -0.75rem;
+    border-radius: 0;
+    border-inline-width: 0;
+    box-shadow: none;
+  }
+}

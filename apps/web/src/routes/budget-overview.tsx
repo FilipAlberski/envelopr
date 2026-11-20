@@ -33,7 +33,9 @@ import {
   CoverOverspendingDialog,
   MoveMoneyDialog,
 } from "@/components/budget-assignment";
+import { BudgetSwitcher } from "@/components/budget-switcher";
 import { CategoryGoalDialog, GoalProgress } from "@/components/category-goal";
+import { MobileBar } from "@/components/mobile-bar";
 import { Money } from "@/components/money";
 import { MonthSwitcher } from "@/components/month-switcher";
 import { useQuickAdd } from "@/components/quick-add";
@@ -59,7 +61,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useHotkey } from "@/hooks/use-hotkey";
-import { useMediaQuery } from "@/hooks/use-media-query";
+import { useIsDesktop, useMediaQuery } from "@/hooks/use-media-query";
 import { ApiError, errorMessage } from "@/lib/api";
 import {
   accountsQuery,
@@ -343,6 +345,61 @@ function MobileCategoryRow({
   );
 }
 
+/** Phones: a slim, tappable Ready to Assign strip (opens "Budżetuj"), like YNAB's banner. */
+function ReadyToAssignStrip({
+  budgetId,
+  month,
+  value,
+}: {
+  budgetId: string;
+  month: string;
+  value: BudgetMonthDto;
+}) {
+  const { t } = useTranslation();
+  const amount = value.readyToAssign;
+  return (
+    <Link
+      to="/budgets/$budgetId/assign"
+      params={{ budgetId }}
+      search={{ month }}
+      className={cn(
+        "-mx-3 -mt-3 mb-3 flex items-center gap-3 px-4 py-2.5 md:hidden",
+        amount > 0 && "bg-emerald-600 text-white",
+        amount === 0 && "border-b bg-card text-muted-foreground",
+        amount < 0 && "bg-destructive text-white",
+      )}
+    >
+      <span className="min-w-0 flex-1">
+        <Money
+          budgetId={budgetId}
+          value={amount}
+          colored={false}
+          className="block text-lg leading-tight font-semibold"
+        />
+        <span className="block text-xs opacity-90">
+          {amount < 0 ? t("assign.overAssigned") : t("ledger.readyToAssign")}
+          {value.assignedInFuture !== 0 && (
+            <>
+              {" · "}
+              {t("ledger.assignedInFuture")}{" "}
+              <Money budgetId={budgetId} value={value.assignedInFuture} colored={false} />
+            </>
+          )}
+        </span>
+      </span>
+      <span
+        className={cn(
+          "flex shrink-0 items-center gap-1 rounded-full px-3 py-1 text-sm font-semibold",
+          amount === 0 ? "bg-muted text-foreground" : "bg-white/20",
+        )}
+      >
+        {amount === 0 ? t("assign.allAssignedShort") : t("assign.open")}
+        <ChevronRight className="size-4" aria-hidden="true" />
+      </span>
+    </Link>
+  );
+}
+
 function GetStarted({
   budgetId,
   hasAccounts,
@@ -445,6 +502,7 @@ export function BudgetOverviewPage({ budgetId }: { budgetId: string }) {
   const [showHidden, setShowHidden] = useState(false);
   const { canEdit } = budgetPermissions(budget.role);
   const isWide = useMediaQuery("(min-width: 640px)");
+  const isDesktop = useIsDesktop();
 
   function changeMonth(delta: number) {
     setPeriod((previous) => ({
@@ -541,8 +599,12 @@ export function BudgetOverviewPage({ budgetId }: { budgetId: string }) {
 
   return (
     <>
-      <header className="mb-3 flex items-center justify-between gap-3 sm:mb-5">
-        <h1 className="min-w-0 truncate font-serif text-2xl leading-tight tracking-tight sm:text-3xl">
+      <MobileBar
+        title={<BudgetSwitcher currentBudgetId={budgetId} className="h-8 max-w-[45vw] px-1.5" />}
+        actions={<MonthSwitcher month={month} onChange={changeMonth} compact />}
+      />
+      <header className="mb-5 hidden items-center justify-between gap-3 md:flex">
+        <h1 className="min-w-0 truncate font-serif text-3xl leading-tight tracking-tight">
           {budget.name}
         </h1>
         <div className="rounded-2xl border bg-card p-0.5 shadow-xs">
@@ -550,10 +612,14 @@ export function BudgetOverviewPage({ budgetId }: { budgetId: string }) {
         </div>
       </header>
 
+      {monthly && !isDesktop && (
+        <ReadyToAssignStrip budgetId={budgetId} month={month} value={monthly} />
+      )}
+
       <section
         key={month}
         data-direction={direction}
-        className="budget-summary relative isolate mb-4 overflow-hidden rounded-2xl px-4 py-3.5 text-white shadow-sm sm:mb-6 sm:px-6 sm:py-5"
+        className="budget-summary relative isolate mb-6 hidden overflow-hidden rounded-2xl px-6 py-5 text-white shadow-sm md:block"
       >
         <div className="relative grid items-end gap-3 sm:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] sm:gap-6">
           <div className="min-w-0">
@@ -670,7 +736,7 @@ export function BudgetOverviewPage({ budgetId }: { budgetId: string }) {
             <section
               key={group.id}
               className={cn(
-                "budget-group overflow-hidden rounded-xl border bg-card shadow-xs",
+                "budget-group flat-mobile overflow-hidden rounded-xl border bg-card shadow-xs",
                 group.hidden && "opacity-60",
               )}
             >
@@ -690,11 +756,22 @@ export function BudgetOverviewPage({ budgetId }: { budgetId: string }) {
                 >
                   {group.name}
                 </h2>
-                <span className="text-xs text-muted-foreground">{activityLabel}</span>
+                <span className="hidden text-xs text-muted-foreground sm:inline">
+                  {activityLabel}
+                </span>
                 <Money
                   budgetId={budgetId}
                   value={total}
-                  className="text-right text-sm font-medium sm:min-w-24"
+                  className="hidden text-right text-sm font-medium sm:block sm:min-w-24"
+                />
+                <Money
+                  budgetId={budgetId}
+                  value={group.categories.reduce(
+                    (sum, c) => sum + (monthly?.categories[c.id]?.available ?? 0),
+                    0,
+                  )}
+                  colored={false}
+                  className="text-xs font-medium text-muted-foreground sm:hidden"
                 />
                 {canEdit && !group.isSystem && (
                   <DropdownMenu>

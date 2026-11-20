@@ -1,6 +1,6 @@
 import { budgetPermissions } from "@envelopr/shared";
 import { useSuspenseQuery } from "@tanstack/react-query";
-import { Landmark, Plus, Search } from "lucide-react";
+import { CheckSquare, Landmark, Plus, Search, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AccountDialog } from "@/components/account-dialog";
@@ -28,11 +28,19 @@ export function TransactionsPage({ budgetId }: { budgetId: string }) {
   const { data: accounts } = useSuspenseQuery(accountsQuery(budgetId));
   const quickAdd = useQuickAdd();
   const [search, setSearch] = useState("");
+  const [searching, setSearching] = useState(false);
+  const [selecting, setSelecting] = useState(false);
   const [addingAccount, setAddingAccount] = useState(false);
   const q = useDebounced(search.trim(), 250);
   const searchRef = useRef<HTMLInputElement>(null);
   const { canEdit } = budgetPermissions(budget.role);
-  useHotkey("/", () => searchRef.current?.focus());
+  useEffect(() => {
+    if (searching) searchRef.current?.focus();
+  }, [searching]);
+  useHotkey("/", () => {
+    setSearching(true);
+    searchRef.current?.focus();
+  });
 
   if (accounts.length === 0) {
     return (
@@ -69,8 +77,37 @@ export function TransactionsPage({ budgetId }: { budgetId: string }) {
             </Button>
           ) : undefined
         }
+        mobileActions={
+          <>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label={t("transactions.search")}
+              aria-pressed={searching}
+              onClick={() => {
+                setSearching(!searching);
+                if (searching) setSearch("");
+              }}
+            >
+              {searching ? <X /> : <Search />}
+            </Button>
+            {canEdit && (
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label={t("bulk.select")}
+                aria-pressed={selecting}
+                onClick={() => setSelecting(!selecting)}
+              >
+                <CheckSquare />
+              </Button>
+            )}
+          </>
+        }
       />
-      <div className="relative mb-4">
+      <div
+        className={searching || search ? "relative mb-3 md:mb-4" : "relative mb-4 hidden md:block"}
+      >
         <Search
           className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
           aria-hidden="true"
@@ -85,7 +122,14 @@ export function TransactionsPage({ budgetId }: { budgetId: string }) {
           className="pl-9"
         />
       </div>
-      <TransactionList budgetId={budgetId} filters={q ? { q } : {}} showAccount canEdit={canEdit} />
+      <TransactionList
+        budgetId={budgetId}
+        filters={q ? { q } : {}}
+        showAccount
+        canEdit={canEdit}
+        selecting={selecting}
+        onSelectingChange={setSelecting}
+      />
     </>
   );
 }

@@ -92,6 +92,9 @@ interface TransactionListProps {
   /** Show the account column (all-accounts register). */
   showAccount?: boolean;
   canEdit: boolean;
+  /** Controlled selection mode (the register toggles it from the phone top bar). */
+  selecting?: boolean;
+  onSelectingChange?: (selecting: boolean) => void;
 }
 
 export function TransactionList({
@@ -99,12 +102,17 @@ export function TransactionList({
   filters = {},
   showAccount = false,
   canEdit,
+  selecting: selectingProp,
+  onSelectingChange,
 }: TransactionListProps) {
   const { t } = useTranslation();
   const lookups = useLedgerLookups(budgetId);
   const quickAdd = useQuickAdd();
   const bulk = useBulkCleared(budgetId);
-  const [selecting, setSelecting] = useState(false);
+  const [selectingState, setSelectingState] = useState(false);
+  // The register page controls selection from the phone top bar.
+  const selecting = selectingProp ?? selectingState;
+  const setSelecting = onSelectingChange ?? setSelectingState;
   const [selection, setSelection] = useState<string[]>([]);
   const query = useInfiniteQuery(transactionsQuery(budgetId, filters));
   const items = query.data?.pages.flatMap((p) => p.items) ?? [];
@@ -190,7 +198,13 @@ export function TransactionList({
   return (
     <div className="grid gap-4">
       {canEdit && (
-        <div className="flex flex-wrap items-center gap-2">
+        <div
+          className={cn(
+            "flex-wrap items-center gap-2",
+            // On phones the register page toggles selection from the top bar.
+            onSelectingChange && !selecting ? "hidden md:flex" : "flex",
+          )}
+        >
           <Button
             size="sm"
             variant="outline"
@@ -298,32 +312,38 @@ export function TransactionList({
       </div>
 
       {/* Mobile list grouped by day */}
-      <div className="grid gap-4 md:hidden">
+      <div className="grid gap-3 md:hidden">
         {[...byDate].map(([date, txs]) => (
           <section key={date}>
             <h3 className="mb-1 px-1 text-xs font-medium text-muted-foreground first-letter:uppercase">
               {formatDate(date, "long")}
             </h3>
-            <ul className="divide-y overflow-hidden rounded-xl border bg-card">
+            <ul className="flat-mobile divide-y overflow-hidden rounded-xl border bg-card">
               {txs.map((tx) => (
-                <li key={tx.id} className="flex items-center gap-1 pl-2">
+                <li key={tx.id} className="flex items-center gap-1 pl-3">
                   {canEdit && selecting && checkbox(tx)}
                   <ClearedToggle budgetId={budgetId} tx={tx} canEdit={canEdit} />
                   <button
                     type="button"
                     disabled={!canEdit}
                     onClick={() => open(tx)}
-                    className="flex min-w-0 flex-1 items-center gap-2 py-2.5 pr-2 text-left active:bg-accent/50 disabled:cursor-default"
+                    className="flex min-w-0 flex-1 items-center gap-2 py-2 pr-3 text-left active:bg-accent/50 disabled:cursor-default"
                   >
                     <div className="min-w-0 flex-1">
-                      <div className="truncate font-medium">{lookups.payeeLabel(tx)}</div>
+                      <div className="truncate text-[15px] font-medium">
+                        {lookups.payeeLabel(tx)}
+                      </div>
                       <div className="truncate text-xs text-muted-foreground">
                         <CategoryCell tx={tx} lookups={lookups} />
                         {showAccount && <> · {lookups.accountById.get(tx.accountId)?.name}</>}
                         {tx.memo && <> · {tx.memo}</>}
                       </div>
                     </div>
-                    <Money budgetId={budgetId} value={tx.amount} className="font-medium" />
+                    <Money
+                      budgetId={budgetId}
+                      value={tx.amount}
+                      className="text-[15px] font-medium"
+                    />
                     {tx.createdBy && <AuthorBadge name={tx.createdBy.name} />}
                   </button>
                 </li>

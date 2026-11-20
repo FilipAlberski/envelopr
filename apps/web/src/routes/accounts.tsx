@@ -4,6 +4,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import {
   Archive,
   ArchiveRestore,
+  CheckSquare,
   ChevronRight,
   Landmark,
   MoreHorizontal,
@@ -63,16 +64,16 @@ function AccountSection({
         <h2 className="font-medium text-muted-foreground">{title}</h2>
         <Money budgetId={budgetId} value={sum(accounts)} className="font-medium" />
       </div>
-      <ul className="divide-y overflow-hidden rounded-xl border bg-card">
+      <ul className="flat-mobile divide-y overflow-hidden rounded-xl border bg-card">
         {accounts.map((account) => (
           <li key={account.id}>
             <Link
               to="/budgets/$budgetId/accounts/$accountId"
               params={{ budgetId, accountId: account.id }}
-              className="flex items-center gap-3 px-4 py-3 hover:bg-accent/50"
+              className="flex items-center gap-3 px-4 py-2.5 hover:bg-accent/50 active:bg-accent"
             >
               <div className="min-w-0 flex-1">
-                <div className="truncate font-medium">{account.name}</div>
+                <div className="truncate text-[15px] font-medium">{account.name}</div>
                 <div className="text-xs text-muted-foreground">
                   {t(`accounts.types.${account.type}`)}
                 </div>
@@ -115,6 +116,18 @@ export function AccountsPage({ budgetId }: { budgetId: string }) {
           ) : undefined
         }
         actions={accounts.length > 0 ? addButton : undefined}
+        mobileActions={
+          canEdit && accounts.length > 0 ? (
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label={t("accounts.add")}
+              onClick={() => setAdding(true)}
+            >
+              <Plus />
+            </Button>
+          ) : undefined
+        }
       />
       {accounts.length === 0 ? (
         <EmptyState
@@ -124,7 +137,7 @@ export function AccountsPage({ budgetId }: { budgetId: string }) {
           action={addButton}
         />
       ) : (
-        <div className="grid gap-6">
+        <div className="grid gap-4 md:gap-6">
           <AccountSection
             budgetId={budgetId}
             title={t("accounts.onBudget")}
@@ -164,9 +177,14 @@ function BalanceTile({
   value: number;
 }) {
   return (
-    <div className="rounded-xl border bg-card px-4 py-3">
+    <div className="px-3 py-2 md:px-4 md:py-3">
       <div className="text-xs text-muted-foreground">{label}</div>
-      <Money budgetId={budgetId} value={value} colored={false} className="text-lg font-semibold" />
+      <Money
+        budgetId={budgetId}
+        value={value}
+        colored={false}
+        className="text-sm font-semibold md:text-lg"
+      />
     </div>
   );
 }
@@ -182,6 +200,7 @@ export function AccountPage({ budgetId, accountId }: { budgetId: string; account
   const [editing, setEditing] = useState(false);
   const [reconciling, setReconciling] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [selecting, setSelecting] = useState(false);
   const { canEdit } = budgetPermissions(budget.role);
   const account = accounts.find((a) => a.id === accountId);
 
@@ -210,12 +229,46 @@ export function AccountPage({ budgetId, accountId }: { budgetId: string; account
     }
   }
 
+  const accountMenu = (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="ghost" size="icon" aria-label={t("accounts.edit")}>
+          <MoreHorizontal />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        <DropdownMenuItem onSelect={() => setEditing(true)}>
+          <Pencil /> {t("accounts.edit")}
+        </DropdownMenuItem>
+        {!account.closed && (
+          <DropdownMenuItem onSelect={() => setReconciling(true)} className="sm:hidden">
+            <Scale /> {t("accounts.reconcile")}
+          </DropdownMenuItem>
+        )}
+        <DropdownMenuItem onSelect={() => setSelecting(true)} className="md:hidden">
+          <CheckSquare /> {t("bulk.select")}
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={toggleClosed}>
+          {account.closed ? <ArchiveRestore /> : <Archive />}
+          {account.closed ? t("accounts.reopen") : t("accounts.close")}
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem
+          className="text-destructive focus:text-destructive"
+          onSelect={() => setDeleting(true)}
+        >
+          <Trash2 /> {t("accounts.delete")}
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+
   return (
     <>
       <PageHeader
         title={
-          <span className="flex flex-wrap items-center gap-2">
-            {account.name}
+          <span className="flex min-w-0 flex-wrap items-center gap-2">
+            <span className="truncate">{account.name}</span>
             <Badge variant="secondary">{t(`accounts.types.${account.type}`)}</Badge>
             {!account.onBudget && <Badge variant="outline">{t("accounts.tracking")}</Badge>}
             {account.closed && <Badge variant="outline">{t("accounts.closed")}</Badge>}
@@ -228,6 +281,8 @@ export function AccountPage({ budgetId, accountId }: { budgetId: string; account
               })
             : t("accounts.neverReconciled")
         }
+        mobileTitle={account.name}
+        mobileActions={canEdit ? accountMenu : undefined}
         actions={
           canEdit ? (
             <>
@@ -245,40 +300,13 @@ export function AccountPage({ budgetId, accountId }: { budgetId: string; account
                   </Button>
                 </>
               )}
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button variant="ghost" size="icon" aria-label={t("accounts.edit")}>
-                    <MoreHorizontal />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
-                  <DropdownMenuItem onSelect={() => setEditing(true)}>
-                    <Pencil /> {t("accounts.edit")}
-                  </DropdownMenuItem>
-                  {!account.closed && (
-                    <DropdownMenuItem onSelect={() => setReconciling(true)} className="sm:hidden">
-                      <Scale /> {t("accounts.reconcile")}
-                    </DropdownMenuItem>
-                  )}
-                  <DropdownMenuItem onSelect={toggleClosed}>
-                    {account.closed ? <ArchiveRestore /> : <Archive />}
-                    {account.closed ? t("accounts.reopen") : t("accounts.close")}
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    className="text-destructive focus:text-destructive"
-                    onSelect={() => setDeleting(true)}
-                  >
-                    <Trash2 /> {t("accounts.delete")}
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
+              {accountMenu}
             </>
           ) : undefined
         }
       />
 
-      <div className="mb-6 grid grid-cols-3 gap-2 sm:gap-3">
+      <div className="flat-mobile mb-4 grid grid-cols-3 divide-x overflow-hidden rounded-xl border bg-card md:mb-6">
         <BalanceTile budgetId={budgetId} label={t("accounts.balance")} value={account.balance} />
         <BalanceTile
           budgetId={budgetId}
@@ -292,7 +320,13 @@ export function AccountPage({ budgetId, accountId }: { budgetId: string; account
         />
       </div>
 
-      <TransactionList budgetId={budgetId} filters={{ accountId }} canEdit={canEdit} />
+      <TransactionList
+        budgetId={budgetId}
+        filters={{ accountId }}
+        canEdit={canEdit}
+        selecting={selecting}
+        onSelectingChange={setSelecting}
+      />
 
       <AccountDialog
         budgetId={budgetId}
