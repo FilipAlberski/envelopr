@@ -291,7 +291,7 @@ async function syncMirror(
   row: TransactionRow,
   input: ResolvedInput,
   placement: Placement,
-  userId: string,
+  userId: string | null,
 ) {
   const existingMirrorId = row.transferTransactionId;
   if (!input.transferAccountId) {
@@ -339,8 +339,9 @@ async function syncMirror(
 export async function createTransaction(
   tx: DbOrTx,
   budgetId: string,
-  userId: string,
+  userId: string | null,
   raw: CreateTransactionInput,
+  origin?: { source: "csv" | "scheduled"; importId: string },
 ): Promise<string> {
   const input: ResolvedInput = {
     accountId: raw.accountId,
@@ -370,6 +371,7 @@ export async function createTransaction(
       memo: input.memo,
       cleared: input.cleared,
       transferAccountId: input.transferAccountId,
+      ...origin,
       createdBy: userId,
     })
     .returning();

@@ -13,8 +13,10 @@ import { adminRoutes } from "./routes/admin.ts";
 import { budgetMonthRoutes } from "./routes/budget-months.ts";
 import { budgetRoutes } from "./routes/budgets.ts";
 import { categoryRoutes } from "./routes/categories.ts";
+import { dataRoutes } from "./routes/data.ts";
 import { insightsRoutes } from "./routes/insights.ts";
 import { instanceRoutes } from "./routes/instance.ts";
+import { scheduleRoutes } from "./routes/schedules.ts";
 import { transactionRoutes } from "./routes/transactions.ts";
 
 export async function buildApp(deps: AppDeps, options: FastifyServerOptions = {}) {
@@ -87,11 +89,13 @@ export async function buildApp(deps: AppDeps, options: FastifyServerOptions = {}
   const routeDeps = { ...deps, guards };
   await app.register(async (scope) => instanceRoutes(scope, routeDeps));
   await app.register(async (scope) => insightsRoutes(scope, routeDeps));
+  await app.register(async (scope) => dataRoutes(scope, routeDeps));
   await app.register(async (scope) => budgetRoutes(scope, routeDeps));
   await app.register(async (scope) => accountRoutes(scope, routeDeps));
   await app.register(async (scope) => categoryRoutes(scope, routeDeps));
   await app.register(async (scope) => budgetMonthRoutes(scope, routeDeps));
   await app.register(async (scope) => transactionRoutes(scope, routeDeps));
+  await app.register(async (scope) => scheduleRoutes(scope, routeDeps));
   await app.register(async (scope) => adminRoutes(scope, routeDeps));
 
   // Serve the built SPA (single container deployment).

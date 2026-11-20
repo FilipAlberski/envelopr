@@ -21,10 +21,12 @@ interface CreditSpending {
 
 export function calculateBudgetMonth(month: string, inflowId: string, entries: BudgetMonthEntry[]) {
   const periods = new Map<string, BudgetMonthEntry[]>();
-  let assignedInFuture = 0;
+  /** Net money each future month needs from earlier months: assignments minus its own income. */
+  const futureClaims = new Map<string, number>();
   for (const entry of entries) {
     if (entry.month > month) {
-      if (entry.categoryId !== inflowId) assignedInFuture += entry.assigned;
+      const claim = entry.categoryId === inflowId ? -entry.activity : entry.assigned;
+      futureClaims.set(entry.month, (futureClaims.get(entry.month) ?? 0) + claim);
       continue;
     }
     const period = periods.get(entry.month) ?? [];
@@ -32,6 +34,16 @@ export function calculateBudgetMonth(month: string, inflowId: string, entries: B
     periods.set(entry.month, period);
   }
   if (!periods.has(month)) periods.set(month, []);
+
+  // Future months may take money from this month when their own income does not cover their
+  // assignments. Money a future month releases (negative assignments, income) only becomes
+  // assignable in that month, so it never raises Ready to Assign now.
+  let assignedInFuture = 0;
+  let cumulative = 0;
+  for (const period of [...futureClaims.keys()].sort()) {
+    cumulative += futureClaims.get(period) ?? 0;
+    assignedInFuture = Math.max(assignedInFuture, cumulative);
+  }
 
   const carry = new Map<string, number>();
   const spending = new Map<string, Map<string, CreditSpending>>();

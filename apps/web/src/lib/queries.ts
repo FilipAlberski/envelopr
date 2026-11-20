@@ -144,7 +144,8 @@ export function useUpdateAssignments(budgetId: string, month: string) {
 }
 
 const reportKey = (budgetId: string) => ["budgets", budgetId, "reports"] as const;
-const auditKey = (budgetId: string) => ["budgets", budgetId, "audit"] as const;
+export const auditKey = (budgetId: string) => ["budgets", budgetId, "audit"] as const;
+export const schedulesKey = (budgetId: string) => ["budgets", budgetId, "schedules"] as const;
 
 export const budgetReportsQuery = (budgetId: string, month: string, months: number) =>
   queryOptions({
@@ -420,6 +421,7 @@ function useCategoriesMutation<TVars>(
       void qc.invalidateQueries({ queryKey: budgetMonthsKey(budgetId) });
       void qc.invalidateQueries({ queryKey: reportKey(budgetId) });
       void qc.invalidateQueries({ queryKey: auditKey(budgetId) });
+      void qc.invalidateQueries({ queryKey: schedulesKey(budgetId) });
     },
   });
 }

@@ -52,7 +52,7 @@ test("a couple sets up a shared budget with equal permissions", async ({ page, b
   await expect(page).toHaveURL(/\/budgets\/[0-9a-f-]{36}$/);
   await expect(page.getByRole("heading", { name: "Wspólny" })).toBeVisible();
   const budgetUrl = page.url();
-  await page.screenshot({ path: `${shots}/03-budget-overview.png` });
+  await page.screenshot({ path: `${shots}/03-budget-overview.png`, animations: "disabled" });
 
   // 3. Invite the partner (link locked to her email).
   await page.goto("/admin");
@@ -90,7 +90,7 @@ test("a couple sets up a shared budget with equal permissions", async ({ page, b
   // 6. Ola opens the app: her only budget opens directly, and she is an owner too.
   await ola.goto("/");
   await expect(ola).toHaveURL(budgetUrl.replace(/^https?:\/\/[^/]+/, "http://localhost:3100"));
-  await ola.screenshot({ path: `${shots}/07-mobile-budget.png` });
+  await ola.screenshot({ path: `${shots}/07-mobile-budget.png`, animations: "disabled" });
   await ola.getByRole("link", { name: "Więcej" }).click();
   await expect(ola.getByText("filip@example.com")).toBeVisible();
   await ola.screenshot({ path: `${shots}/08-mobile-settings.png`, fullPage: true });
@@ -121,7 +121,7 @@ test("a couple sets up a shared budget with equal permissions", async ({ page, b
 
   // 8. Phase 2: accounts, categories and transactions.
   await expect(page.getByText("Pierwsze kroki")).toBeVisible();
-  await page.screenshot({ path: `${shots}/09-getting-started.png` });
+  await page.screenshot({ path: `${shots}/09-getting-started.png`, animations: "disabled" });
   await page.getByRole("button", { name: "Dodaj konto" }).first().click();
   await page.getByLabel("Nazwa konta").fill("mBank wspólne");
   await page.getByLabel("Obecne saldo").fill("5 000");
@@ -183,7 +183,11 @@ test("a couple sets up a shared budget with equal permissions", async ({ page, b
   // Filip sees Ola's expense and the category total.
   await page.reload();
   await expect(page.getByRole("listitem").filter({ hasText: "Jedzenie" })).toContainText("-195,50");
-  await page.screenshot({ path: `${shots}/13-budget-categories.png`, fullPage: true });
+  await page.screenshot({
+    path: `${shots}/13-budget-categories.png`,
+    animations: "disabled",
+    fullPage: true,
+  });
 
   // Assign money with the calculator and move it between categories.
   const foodAssignment = page.getByLabel("Jedzenie · Przydzielono");
@@ -200,22 +204,38 @@ test("a couple sets up a shared budget with equal permissions", async ({ page, b
   await move.getByRole("button", { name: "Przenieś pieniądze", exact: true }).click();
   await expect(foodAssignment).toHaveValue("250");
   await expect(cleaningAssignment).toHaveValue("50");
-  await page.screenshot({ path: `${shots}/16-monthly-budget.png`, fullPage: true });
+  const summary = page.locator(".budget-summary");
+  await expect(summary).toHaveCSS("animation-name", "budget-panel-in");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(summary).toHaveCSS("animation-name", "none");
+  await expect(summary.getByRole("heading", { name: "Do przydzielenia" })).toBeVisible();
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.screenshot({
+    path: `${shots}/16-monthly-budget.png`,
+    animations: "disabled",
+    fullPage: true,
+  });
 
   await ola.goto(budgetUrl);
   await expect(ola.getByLabel("Chemia · Przydzielono")).toHaveValue("50");
-  await ola.screenshot({ path: `${shots}/17-mobile-monthly-budget.png`, fullPage: true });
+  await ola.screenshot({
+    path: `${shots}/17-mobile-monthly-budget.png`,
+    animations: "disabled",
+    fullPage: true,
+  });
   await page.getByRole("heading", { name: "Do przydzielenia" }).click();
   await page.keyboard.press("ArrowRight");
+  await expect(summary).toHaveAttribute("data-direction", "next");
   await expect(foodAssignment).toHaveValue("0");
   await expect(page.getByRole("button", { name: "Przenieś pieniądze · Jedzenie" })).toContainText(
     "54,50",
   );
   await page.keyboard.press("ArrowLeft");
+  await expect(summary).toHaveAttribute("data-direction", "previous");
   await expect(foodAssignment).toHaveValue("250");
 
   // Funding a future month reduces the current amount available to assign.
-  const futureAssigned = page.getByText("Przydzielono w przyszłych miesiącach:", { exact: false });
+  const futureAssigned = page.getByText("Zarezerwowano na przyszłe miesiące:", { exact: false });
   await expect(futureAssigned).toHaveCount(0);
   await page.getByRole("button", { name: "Następny miesiąc" }).click();
   await cleaningAssignment.fill("60");
@@ -223,7 +243,11 @@ test("a couple sets up a shared budget with equal permissions", async ({ page, b
   await expect(cleaningAssignment).toHaveValue("60");
   await page.getByRole("button", { name: "Poprzedni miesiąc" }).click();
   await expect(futureAssigned).toContainText("60,00");
-  await page.screenshot({ path: `${shots}/24-future-assignments.png`, fullPage: true });
+  await page.screenshot({
+    path: `${shots}/24-future-assignments.png`,
+    animations: "disabled",
+    fullPage: true,
+  });
 
   // 10. Transfer to savings: both balances change, no category needed.
   await page.keyboard.press("n");
@@ -275,12 +299,20 @@ test("a couple sets up a shared budget with equal permissions", async ({ page, b
 
   const reserve = page.getByRole("button", { name: "Przenieś pieniądze · Visa wspólna" });
   await expect(reserve).toContainText("20,00");
-  await page.screenshot({ path: `${shots}/18-credit-card-reserve.png`, fullPage: true });
+  await page.screenshot({
+    path: `${shots}/18-credit-card-reserve.png`,
+    animations: "disabled",
+    fullPage: true,
+  });
   await ola.goto(budgetUrl);
   await expect(
     ola.getByRole("button", { name: "Przenieś pieniądze · Visa wspólna" }),
   ).toContainText("20,00");
-  await ola.screenshot({ path: `${shots}/19-mobile-credit-card-reserve.png`, fullPage: true });
+  await ola.screenshot({
+    path: `${shots}/19-mobile-credit-card-reserve.png`,
+    animations: "disabled",
+    fullPage: true,
+  });
 
   await page.keyboard.press("n");
   await page.getByRole("button", { name: "Przelew" }).click();
@@ -304,7 +336,11 @@ test("a couple sets up a shared budget with equal permissions", async ({ page, b
   await cleaning.locator("[data-category-drag]").dragTo(food);
   const categories = page.getByRole("listitem").filter({ hasText: /Chemia|Jedzenie/ });
   await expect(categories.first()).toContainText("Chemia");
-  await page.screenshot({ path: `${shots}/20-goal-and-order.png`, fullPage: true });
+  await page.screenshot({
+    path: `${shots}/20-goal-and-order.png`,
+    animations: "disabled",
+    fullPage: true,
+  });
 
   // Reports exclude internal transfers. Audit is available under mobile More.
   await page.getByRole("link", { name: "Raporty" }).click();
@@ -427,6 +463,73 @@ test("a couple sets up a shared budget with equal permissions", async ({ page, b
       await context.close();
     }
   }
+
+  await page.goto(budgetUrl);
+
+  // Import a bank statement twice and download a versioned budget backup.
+  await page.goto(`${budgetUrl}/settings`);
+  await page.getByLabel("Konto docelowe").selectOption({ label: "mBank wspólne" });
+  await page.getByLabel("Format wyciągu").selectOption("mbank");
+  const nowIso = new Date().toISOString().slice(0, 10);
+  await page.getByLabel("Wybierz plik CSV").setInputFiles({
+    name: "statement.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(`#Data operacji;#Kwota;#Nadawca/Odbiorca\n${nowIso};-12,34;Sklep CSV`),
+  });
+  await expect(page.getByText("Sklep CSV", { exact: true })).toBeVisible();
+  await page
+    .locator("[data-slot=card]")
+    .filter({ has: page.getByLabel("Wybierz plik CSV") })
+    .screenshot({ path: `${shots}/25-statement-import.png` });
+  const importButton = page.getByRole("button", { name: "Importuj CSV" });
+  await importButton.click();
+  await expect(
+    page.getByText("Zaimportowano: 1. Dopasowano do istniejących: 0. Pominięto duplikaty: 0."),
+  ).toBeVisible();
+  await importButton.click();
+  await expect(
+    page.getByText("Zaimportowano: 0. Dopasowano do istniejących: 0. Pominięto duplikaty: 1."),
+  ).toBeVisible();
+  const downloaded = page.waitForEvent("download");
+  await page.getByRole("link", { name: "Kopia budżetu JSON" }).click();
+  expect((await downloaded).suggestedFilename()).toBe("envelopr-backup.json");
+  await ola.goto(`${budgetUrl}/settings`);
+  await expect(ola.getByRole("link", { name: "Transakcje CSV" })).toBeVisible();
+  await ola.getByLabel("Wybierz plik CSV").setInputFiles({
+    name: "statement.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(`Data;Kwota;Odbiorca\n${nowIso};-12,34;Sklep CSV`),
+  });
+  await expect(ola.getByText("Sklep CSV", { exact: true })).toBeVisible();
+  await ola
+    .locator("[data-slot=card]")
+    .filter({ has: ola.getByLabel("Wybierz plik CSV") })
+    .screenshot({ path: `${shots}/26-mobile-budget-data.png` });
+  // Create a schedule and pause it through the shared settings screen.
+  await page.getByRole("button", { name: "Dodaj transakcję cykliczną" }).click();
+  const schedule = page.getByRole("dialog", { name: "Dodaj transakcję cykliczną" });
+  await schedule.getByLabel("Kwota").fill("-89,90");
+  await schedule.getByLabel("Data pierwszej transakcji").fill("2030-01-31");
+  await schedule.getByLabel("Odbiorca").fill("Abonament testowy");
+  await schedule.getByRole("button", { name: "Zapisz" }).click();
+  const rule = page.getByRole("listitem").filter({ hasText: "Abonament testowy" });
+  await expect(rule).toContainText("Co miesiąc");
+  await rule.getByRole("button", { name: "Edytuj harmonogram" }).click();
+  await page.getByRole("dialog").getByLabel("Harmonogram aktywny").uncheck();
+  await page.getByRole("dialog").getByRole("button", { name: "Zapisz" }).click();
+  await expect(rule).toContainText("Wstrzymano");
+  await page
+    .locator("[data-slot=card]")
+    .filter({ has: rule })
+    .screenshot({ path: `${shots}/27-scheduled-transactions.png` });
+  await ola.goto(`${budgetUrl}/settings`);
+  await expect(ola.getByRole("listitem").filter({ hasText: "Abonament testowy" })).toContainText(
+    "Wstrzymano",
+  );
+  await ola
+    .locator("[data-slot=card]")
+    .filter({ hasText: "Transakcje cykliczne" })
+    .screenshot({ path: `${shots}/28-mobile-schedules.png` });
 
   await page.goto(budgetUrl);
 

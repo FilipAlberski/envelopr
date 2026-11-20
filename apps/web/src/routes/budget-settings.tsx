@@ -12,7 +12,9 @@ import { type FormEvent, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { BudgetAudit } from "@/components/budget-audit";
+import { BudgetData } from "@/components/budget-data";
 import { PageHeader } from "@/components/page-header";
+import { ScheduledTransactions } from "@/components/scheduled-transactions";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -391,6 +393,17 @@ export function BudgetSettingsPage({ budgetId }: { budgetId: string }) {
             myId={me.id}
           />
         )}
+        <BudgetData
+          budgetId={budgetId}
+          currency={budget.currency}
+          canEdit={perms.canEdit}
+          canBackup={perms.canManageMembers}
+        />
+        <ScheduledTransactions
+          budgetId={budgetId}
+          currency={budget.currency}
+          canEdit={perms.canEdit}
+        />
         <BudgetAudit budgetId={budgetId} />
       </div>
     </>

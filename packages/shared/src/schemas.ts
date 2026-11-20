@@ -3,6 +3,7 @@ import { isIsoDate } from "./date.ts";
 import { ACCOUNT_TYPES, CLEARED_STATUSES } from "./finance.ts";
 import { isValidCurrency } from "./money.ts";
 import { isMonth } from "./month.ts";
+import { recurrenceIntervals } from "./recurrence.ts";
 import { BUDGET_ROLES } from "./roles.ts";
 
 export const passwordSchema = z
@@ -215,3 +216,30 @@ export const bulkClearedSchema = z.object({
   cleared: z.enum(["cleared", "uncleared"]),
 });
 export type BulkClearedInput = z.infer<typeof bulkClearedSchema>;
+
+export const statementImportSchema = z.object({
+  accountId: idSchema,
+  rows: z
+    .array(
+      createTransactionSchema
+        .pick({ date: true, amount: true, payeeName: true, memo: true })
+        .extend({ externalId: z.string().trim().min(1).max(256).optional() }),
+    )
+    .min(1)
+    .max(2000),
+});
+export type StatementImportInput = z.infer<typeof statementImportSchema>;
+
+export const scheduleSchema = createTransactionSchema
+  .pick({ accountId: true, amount: true, payeeName: true, categoryId: true, memo: true })
+  .extend({
+    startDate: isoDateSchema,
+    interval: z.enum(recurrenceIntervals),
+    enabled: z.boolean().default(true),
+  })
+  .refine(({ amount }) => amount !== 0, {
+    path: ["amount"],
+    message: "Kwota musi być różna od zera",
+  });
+
+export type ScheduleInput = z.output<typeof scheduleSchema>;

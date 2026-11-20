@@ -46,6 +46,39 @@ using the hostname configured in `APP_URL` because WebAuthn credentials are boun
 hostname. For a homelab opened at an address like `http://192.168.1.10`, configure HTTPS
 and use the matching hostname in both `APP_URL` and the browser.
 
+## Import and export a budget
+
+From **Budget settings**, editors can upload a statement in CSV format, choose an existing
+account, map the date and signed amount columns, and review the preview. The mBank and iPKO
+presets match common column names, and the mapping can be adjusted. The file must use the
+budget currency.
+
+A statement row that has the same amount as a transaction already in that account, entered by
+hand or posted by a schedule and not yet matched, with dates at most 10 days apart, confirms
+that transaction instead of creating a new one: it is marked cleared and keeps its own date,
+payee and category. The closest date wins. Other rows are added as cleared transactions
+without a category.
+
+Envelopr uses the statement's bank transaction ID when mapped. Otherwise it identifies rows
+by their date, amount, payee and memo, preserving repeated identical rows within the same
+file. Without a bank transaction ID, identical rows across overlapping statements can be
+indistinguishable.
+
+Members can export transactions as CSV or the budget data as JSON. Owners can also download a
+versioned budget backup as JSON, which includes the membership and audit history for that
+budget. For full-instance recovery, including login data, use a PostgreSQL backup.
+
+## Scheduled transactions
+
+In **Budget settings**, editors can schedule income or expenses weekly, monthly, or yearly.
+The server checks for due entries at startup and every minute using its local calendar date
+(set `TZ`, e.g. `TZ=Europe/Warsaw`, if the container should follow your time zone). If the
+server was down, it posts the missed occurrences with their scheduled dates. Occurrences that
+fall while a schedule is paused are skipped when it is resumed. A start date in the past posts
+the occurrences up to today on save; the form shows how many. Monthly and yearly schedules use
+the last day in shorter months, and return to the original day when it is available. Posted
+entries are uncleared until a statement import matches them (see above).
+
 ## Backups
 
 Everything lives in PostgreSQL:

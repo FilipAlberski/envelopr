@@ -58,7 +58,7 @@ function SidebarLink({ item, budgetId }: { item: NavItem; budgetId: string }) {
       params={{ budgetId }}
       activeOptions={{ exact: item.exact ?? false }}
       className={cn(linkBase, "text-muted-foreground hover:bg-accent hover:text-foreground")}
-      activeProps={{ className: "bg-accent text-foreground" }}
+      activeProps={{ className: "bg-sidebar-accent font-semibold text-sidebar-accent-foreground" }}
     >
       <item.icon className="size-4" aria-hidden="true" />
       {item.label}
@@ -221,9 +221,9 @@ export function AppShell({ me, children }: { me: UserDto; children: ReactNode })
 
   return (
     <QuickAddProvider budgetId={budget ? budgetId : undefined} canEdit={canEdit}>
-      <div className="min-h-dvh md:grid md:grid-cols-[16rem_1fr]">
+      <div className="min-h-dvh md:grid md:grid-cols-[16rem_minmax(0,1fr)]">
         {/* Desktop sidebar */}
-        <aside className="sticky top-0 hidden h-dvh flex-col gap-4 border-r bg-sidebar p-3 md:flex">
+        <aside className="sticky top-0 hidden h-dvh flex-col gap-5 border-r border-sidebar-border bg-sidebar p-4 md:flex">
           <Link to="/budgets" className="px-2 py-1">
             <Logo />
           </Link>
@@ -258,7 +258,7 @@ export function AppShell({ me, children }: { me: UserDto; children: ReactNode })
           <UserMenu me={me} />
         </header>
 
-        <main className="mx-auto w-full max-w-5xl px-4 pt-6 pb-28 md:px-8 md:pb-10">
+        <main className="mx-auto w-full max-w-6xl min-w-0 px-4 pt-6 pb-28 md:px-8 md:pt-9 md:pb-10">
           {children}
         </main>
         <MobileNav budgetId={budgetId} />

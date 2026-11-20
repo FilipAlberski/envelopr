@@ -47,8 +47,8 @@
 
 :root {
   --radius: 0.625rem;
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
+  --background: #f8f8f2;
+  --foreground: #192a24;
   --card: oklch(1 0 0);
   --card-foreground: oklch(0.145 0 0);
   --popover: oklch(1 0 0);
@@ -70,12 +70,12 @@
   --chart-3: oklch(0.439 0 0);
   --chart-4: oklch(0.371 0 0);
   --chart-5: oklch(0.269 0 0);
-  --sidebar: oklch(0.985 0 0);
+  --sidebar: #f0f2e9;
   --sidebar-foreground: oklch(0.145 0 0);
   --sidebar-primary: oklch(0.596 0.145 163.225);
   --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.97 0 0);
-  --sidebar-accent-foreground: oklch(0.205 0 0);
+  --sidebar-accent: #deebe1;
+  --sidebar-accent-foreground: #153e30;
   --sidebar-border: oklch(0.922 0 0);
   --sidebar-ring: oklch(0.708 0 0);
 }
@@ -126,5 +126,122 @@
   /* Amounts always line up in columns. */
   .money {
     font-variant-numeric: tabular-nums;
+  }
+}
+
+.budget-summary {
+  background-color: #103b32;
+  background-image:
+    radial-gradient(ellipse at 96% 15%, rgb(52 124 96 / 70%), transparent 65%),
+    linear-gradient(125deg, #0d302a, #174f3f);
+}
+
+.budget-summary::before {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background-image: repeating-linear-gradient(
+    135deg,
+    transparent 0 17px,
+    rgb(255 255 255 / 5%) 17px 18px
+  );
+  mask-image: linear-gradient(100deg, transparent 35%, #000);
+  content: "";
+}
+
+.dark .budget-summary {
+  background-color: #0d382e;
+  background-image: linear-gradient(125deg, #0b2b24, #144536);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .budget-summary {
+    animation: budget-panel-in 420ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  }
+
+  .budget-summary[data-direction="previous"] {
+    --budget-enter-x: -12px;
+  }
+
+  .budget-summary[data-direction="next"] {
+    --budget-enter-x: 12px;
+  }
+
+  .budget-summary::after {
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+    pointer-events: none;
+    background: linear-gradient(115deg, transparent 30%, rgb(213 255 225 / 11%), transparent 70%);
+    animation: budget-light-sweep 820ms ease-out both;
+    content: "";
+  }
+
+  .budget-balance-change {
+    animation: budget-balance-in 320ms cubic-bezier(0.2, 0.75, 0.25, 1) both;
+  }
+
+  .budget-categories > .budget-group {
+    animation: budget-panel-in 380ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  }
+
+  .budget-categories > .budget-group:nth-child(2) {
+    animation-delay: 45ms;
+  }
+
+  .budget-categories > .budget-group:nth-child(3) {
+    animation-delay: 90ms;
+  }
+
+  .budget-rows > li:nth-child(-n + 6) {
+    animation: budget-row-in 270ms ease-out both;
+  }
+
+  .budget-rows > li:nth-child(2n):nth-child(-n + 6) {
+    animation-delay: 40ms;
+  }
+
+  .budget-available {
+    transition:
+      background-color 160ms ease,
+      scale 160ms ease;
+  }
+
+  .budget-available:active {
+    scale: 0.95;
+  }
+}
+
+@keyframes budget-panel-in {
+  from {
+    opacity: 0.55;
+    transform: translate(var(--budget-enter-x, 0), 10px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(0);
+  }
+}
+
+@keyframes budget-row-in {
+  from {
+    opacity: 0.45;
+    transform: translateY(4px);
+  }
+}
+
+@keyframes budget-balance-in {
+  from {
+    opacity: 0.5;
+    transform: translateY(6px);
+  }
+}
+
+@keyframes budget-light-sweep {
+  from {
+    transform: translateX(-95%);
+  }
+  to {
+    transform: translateX(100%);
   }
 }

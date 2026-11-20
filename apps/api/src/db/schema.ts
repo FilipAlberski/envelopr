@@ -1,4 +1,4 @@
-import { ACCOUNT_TYPES, CLEARED_STATUSES } from "@envelopr/shared";
+import { ACCOUNT_TYPES, CLEARED_STATUSES, type RecurrenceInterval } from "@envelopr/shared";
 import { type SQL, sql } from "drizzle-orm";
 import {
   type AnyPgColumn,
@@ -293,6 +293,32 @@ export const payees = pgTable(
   ],
 );
 
+export const schedules = pgTable(
+  "schedules",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    budgetId: uuid("budget_id")
+      .notNull()
+      .references(() => budgets.id, { onDelete: "cascade" }),
+    accountId: uuid("account_id")
+      .notNull()
+      .references(() => accounts.id, { onDelete: "cascade" }),
+    categoryId: uuid("category_id").references(() => categories.id, { onDelete: "set null" }),
+    amount: money("amount").notNull(),
+    payeeName: text("payee_name"),
+    memo: text("memo"),
+    startDate: date("start_date", { mode: "string" }).notNull(),
+    nextDate: date("next_date", { mode: "string" }).notNull(),
+    interval: text("interval").$type<RecurrenceInterval>().notNull(),
+    enabled: boolean("enabled").notNull().default(true),
+    ...timestamps,
+  },
+  (t) => [
+    index("schedules_budget_idx").on(t.budgetId),
+    index("schedules_due_idx").on(t.nextDate).where(sql`${t.enabled}`),
+  ],
+);
+
 export const transactions = pgTable(
   "transactions",
   {
@@ -320,7 +346,7 @@ export const transactions = pgTable(
       { onDelete: "set null" },
     ),
     createdBy: text("created_by").references(() => user.id, { onDelete: "set null" }),
-    /** "manual" now; "csv" / "bank" for future imports. */
+    /** "manual", "csv", or "scheduled". */
     source: text("source").notNull().default("manual"),
     /** Identifier from the import source, used for de-duplication. */
     importId: text("import_id"),

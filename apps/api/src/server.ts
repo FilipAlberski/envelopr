@@ -1,8 +1,10 @@
 import path from "node:path";
+import { todayIso } from "@envelopr/shared";
 import { buildApp } from "./app.ts";
 import { createAuth } from "./auth/auth.ts";
 import { loadConfig } from "./config.ts";
 import { createDatabase } from "./db/index.ts";
+import { postDueSchedules } from "./services/schedules.ts";
 
 const config = loadConfig();
 const database = createDatabase({
@@ -35,8 +37,23 @@ if (database.kind === "pglite") {
   );
 }
 
+let posting: Promise<void> | undefined;
+function postScheduledTransactions() {
+  if (posting) return;
+  posting = postDueSchedules(database.db, todayIso(), (scheduleId, err) => {
+    app.log.error({ scheduleId, err }, "Failed to post a scheduled transaction");
+  })
+    .catch((err) => app.log.error({ err }, "Failed to check scheduled transactions"))
+    .finally(() => {
+      posting = undefined;
+    });
+}
+const timer = setInterval(postScheduledTransactions, 60_000).unref();
+
 const shutdown = async (signal: string) => {
   app.log.info(`${signal} received, shutting down`);
+  clearInterval(timer);
+  await posting;
   await app.close();
   await database.close();
   process.exit(0);
@@ -45,3 +62,4 @@ process.on("SIGINT", () => void shutdown("SIGINT"));
 process.on("SIGTERM", () => void shutdown("SIGTERM"));
 
 await app.listen({ host: config.HOST, port: config.PORT });
+postScheduledTransactions();

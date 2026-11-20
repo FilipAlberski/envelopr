@@ -19,6 +19,7 @@ import {
   accounts,
   categories,
   categoryGroups,
+  schedules,
   subtransactions,
   transactions,
 } from "../db/schema.ts";
@@ -344,6 +345,10 @@ export async function categoryRoutes(app: FastifyInstance, deps: AppDeps & { gua
             .update(subtransactions)
             .set({ categoryId: reassignTo })
             .where(eq(subtransactions.categoryId, category.id));
+          await tx
+            .update(schedules)
+            .set({ categoryId: reassignTo })
+            .where(and(eq(schedules.budgetId, budgetId), eq(schedules.categoryId, category.id)));
         }
         await tx.delete(categories).where(eq(categories.id, category.id));
         await audit(tx, {

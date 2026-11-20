@@ -9,7 +9,7 @@ Self-hosted **envelope budgeting** (zero-based, YNAB-style) for households — b
 - 🇵🇱 / 🇬🇧 Polish and English UI.
 
 > **Status: early development.** Shared budgets include monthly assignments, credit card
-> reserves, category goals, reports and change history. CSV import and export are next.
+> reserves, category goals, reports, change history and CSV import/export.
 > See the [roadmap](#roadmap) and [product plan](docs/plan.md).
 
 ## Quick start (Docker)
@@ -82,9 +82,9 @@ Money is **always** an integer number of minor units (grosze/cents). Never float
 - [x] **3 – Budget engine**: monthly assignments, Ready to Assign, rollover, overspending, moving money
 - [x] **3b – Credit cards**: payment categories
 - [x] **4 – UX & reports**: passkeys, 2FA, PWA, reports, goals, activity log
-- [ ] **5 – Import/export**: CSV import (Polish bank presets), JSON/CSV export
-- [ ] **6 – OIDC** (optional): Authentik / Authelia / Keycloak
-- [ ] **7 – Automation**: bank sync, scheduled transactions, rules, live updates
+- [x] **5 – Import/export**: CSV import (Polish bank presets, matching manual entries), JSON/CSV export (no restore yet — back up with `pg_dump`)
+- [ ] **6 – OIDC** (optional, deferred): Authentik / Authelia / Keycloak
+- [ ] **7 – Automation**: scheduled transactions are available. Bank sync, rules and live updates remain planned.
 
 ## License
 

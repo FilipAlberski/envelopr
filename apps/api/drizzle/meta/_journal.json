@@ -36,6 +36,13 @@
       "when": 1795173630871,
       "tag": "0004_account_security_and_goals",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1795176237022,
+      "tag": "0005_schedules",
+      "breakpoints": true
     }
   ]
 }

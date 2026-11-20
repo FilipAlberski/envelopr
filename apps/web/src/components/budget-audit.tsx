@@ -28,6 +28,11 @@ const actions = {
   "member.update": "memberUpdated",
   "transaction.bulk_cleared": "transactionsCleared",
   "transaction.create": "transactionCreated",
+  "transaction.import": "transactionsImported",
+  "transaction.scheduled": "transactionScheduled",
+  "schedule.create": "scheduleCreated",
+  "schedule.update": "scheduleUpdated",
+  "schedule.delete": "scheduleDeleted",
   "transaction.delete": "transactionDeleted",
   "transaction.update": "transactionUpdated",
 } as const;
@@ -62,7 +67,12 @@ export function BudgetAudit({ budgetId }: { budgetId: string }) {
                     {action ? t(`audit.${action}`) : t("audit.changed")}
                   </span>
                   <span className="ml-2 text-muted-foreground">
-                    {entry.author ?? t("audit.unknown")}
+                    {entry.author ??
+                      t(
+                        entry.action === "transaction.scheduled"
+                          ? "audit.automation"
+                          : "audit.unknown",
+                      )}
                   </span>
                 </div>
                 <time className="text-muted-foreground" dateTime={entry.createdAt}>

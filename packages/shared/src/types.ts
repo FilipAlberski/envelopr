@@ -1,4 +1,5 @@
 import type { AccountType, CategorySystemKind, ClearedStatus, PayeeSystemKind } from "./finance.ts";
+import type { RecurrenceInterval } from "./recurrence.ts";
 import type { BudgetRole } from "./roles.ts";
 
 export interface UserDto {
@@ -156,4 +157,26 @@ export interface BudgetAuditEntryDto {
   action: string;
   author: string | null;
   createdAt: string;
+}
+
+export interface ScheduleDto {
+  id: string;
+  accountId: string;
+  amount: number;
+  payeeName: string | null;
+  categoryId: string | null;
+  memo: string | null;
+  startDate: string;
+  nextDate: string;
+  interval: RecurrenceInterval;
+  enabled: boolean;
+}
+
+export interface StatementImportResultDto {
+  /** New transactions created from statement rows. */
+  imported: number;
+  /** Rows that confirmed a transaction entered by hand or by a schedule. */
+  matched: number;
+  /** Rows already imported earlier. */
+  skipped: number;
 }

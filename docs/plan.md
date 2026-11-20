@@ -48,8 +48,12 @@ model is ready for CSV import and, later, bank sync.
 - **Available** = positive available carried from the previous month + assigned + activity.
   Negative available (cash overspending) is not carried; it reduces Ready to Assign next month.
 - **Ready to Assign** = all inflows to the Ready to Assign category up to the month
-  − all assigned across every month − cash overspending of previous months. Future
-  assignments are shown separately and future transaction activity is excluded.
+  − all assigned up to the month − cash overspending of previous months − money reserved for
+  future months. The reservation is the largest running total, over later months, of
+  (assigned − income) in those months, never below zero: a later month can take money from
+  this one when its own income does not cover its assignments, but money it releases
+  (unassigning, extra income) only becomes assignable in that later month. Other future
+  transaction activity is excluded.
 - Moving money between categories = changing assigned in two categories.
 - Implement as pure functions with thorough unit tests (scenarios from YNAB docs).
 - **3b – Credit cards**: each on-budget card has a payment category. Funded purchases
@@ -73,11 +77,14 @@ model is ready for CSV import and, later, bank sync.
 - [x] **3b – Credit cards.**
 - [x] **4 – UX & reports**: passkeys, TOTP, reports (spending by category, income vs expense,
       net worth), category goals, PWA, audit log in the UI, category drag & drop, bulk actions.
-- [ ] **5 – Import/export**: CSV with column mapping (presets for Polish banks), de-dup by
+- [x] **5 – Import/export**: CSV with column mapping (presets for Polish banks), de-dup by
       `import_id`; JSON/CSV export and backup.
-- [ ] **6 – OIDC** (optional): Authentik / Authelia / Keycloak, link to existing account by email.
-- [ ] **7 – Automation**: bank sync via PSD2 aggregator (provider interface), scheduled
-      transactions, auto-categorisation rules, live updates (SSE).
+- [ ] **6 – OIDC** (optional, deferred): Authentik / Authelia / Keycloak, link to existing account by email.
+- [ ] **7 – Automation**
+  - [x] Scheduled transactions (weekly, monthly, yearly).
+  - [ ] Bank sync via a PSD2 aggregator (provider interface).
+  - [ ] Live updates (SSE).
+  - [ ] Auto-categorisation rules (deferred).
 
 ## UX / UI principles
 

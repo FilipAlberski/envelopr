@@ -7,7 +7,7 @@ import {
   monthSchema,
   updateAssignmentsSchema,
 } from "@envelopr/shared";
-import { and, eq, inArray, isNull, lt, ne } from "drizzle-orm";
+import { and, eq, inArray, isNull, ne } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import type { AppDeps } from "../context.ts";
 import type { DbOrTx } from "../db/index.ts";
@@ -36,12 +36,12 @@ async function loadMonth(db: DbOrTx, budgetId: string, month: string): Promise<B
       .from(categoryMonths)
       .innerJoin(categories, eq(categories.id, categoryMonths.categoryId))
       .where(eq(categories.budgetId, budgetId)),
+    // Includes future months: the engine uses their income to offset future assignments.
     categoryActivity(
       db,
       and(
         eq(transactions.budgetId, budgetId),
         eq(accounts.onBudget, true),
-        lt(transactions.date, endDate),
         ne(accounts.type, "credit_card"),
       ),
       true,

@@ -1,3 +1,4 @@
+import { todayIso } from "@envelopr/shared";
 import type { InjectOptions, LightMyRequestResponse } from "fastify";
 import { buildApp } from "../src/app.ts";
 import { createAuth } from "../src/auth/auth.ts";
@@ -17,7 +18,11 @@ export async function createTestApp(env: Record<string, string> = {}) {
   const database = createDatabase({ pgliteDir: "memory://" });
   await database.migrate();
   const auth = createAuth(database.db, config);
-  const app = await buildApp({ config, db: database.db, auth }, { logger: false });
+  const clock: { today: string } = { today: todayIso() };
+  const app = await buildApp(
+    { config, db: database.db, auth, today: () => clock.today },
+    { logger: false },
+  );
 
   async function request(
     options: InjectOptions & { cookie?: string },
@@ -81,6 +86,10 @@ export async function createTestApp(env: Record<string, string> = {}) {
     login,
     invite,
     setupCouple,
+    /** Sets the date the API treats as today. */
+    setToday: (date: string) => {
+      clock.today = date;
+    },
     close: async () => {
       await app.close();
       await database.close();

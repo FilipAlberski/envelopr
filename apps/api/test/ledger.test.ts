@@ -6,10 +6,12 @@ import type {
   CategoryGroupDto,
   MonthActivityDto,
   PayeeDto,
+  ScheduleDto,
   TransactionDto,
   TransactionPageDto,
 } from "@envelopr/shared";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { postDueSchedules } from "../src/services/schedules.ts";
 import { createTestApp, type TestApp } from "./helpers.ts";
 
 let t: TestApp;
@@ -445,6 +447,30 @@ describe("monthly budget", () => {
       assignedInFuture: 60000,
       categories: { [food]: { activity: 0 } },
     });
+
+    // Income already entered for December pays for December's assignments first.
+    const groups = await ok<CategoryGroupDto[]>("GET", "/categories");
+    const inflow = groups.flatMap((g) => g.categories).find((c) => c.systemKind === "inflow");
+    await addTx({
+      accountId: account.id,
+      date: "2026-12-10",
+      amount: 50000,
+      categoryId: inflow?.id,
+    });
+    expect(await ok<BudgetMonthDto>("GET", "/months/2026-11")).toMatchObject({
+      readyToAssign: 90000,
+      assignedInFuture: 10000,
+    });
+    expect(await ok<BudgetMonthDto>("GET", "/months/2026-12")).toMatchObject({
+      readyToAssign: 90000,
+    });
+
+    // Unassigning in a later month does not make the money assignable earlier.
+    await ok("PATCH", "/months/2027-01", [{ categoryId: food, assigned: -40000, version: null }]);
+    expect(await ok<BudgetMonthDto>("GET", "/months/2026-11")).toMatchObject({
+      readyToAssign: 90000,
+      assignedInFuture: 10000,
+    });
   });
 
   it("reconciles available cash with current categories and future assignments after ledger edits", async () => {
@@ -730,5 +756,231 @@ describe("budget insights and organization", () => {
       409,
     );
     expect((await ok<TransactionDto>("GET", `/transactions/${a.id}`)).cleared).toBe("reconciled");
+  });
+});
+
+describe("statement import and export", () => {
+  it("matches statement rows to transactions entered by hand or by a schedule", async () => {
+    const account = await createAccount({ name: "Rachunek" });
+    const food = await createCategory("Codzienne", "Jedzenie");
+    const manual = await addTx({
+      accountId: account.id,
+      date: "2026-11-18",
+      amount: -5000,
+      categoryId: food,
+      payeeName: "Biedronka",
+    });
+    await addTx({ accountId: account.id, date: "2026-11-10", amount: -1999 });
+    await addTx({ accountId: account.id, date: "2026-11-10", amount: -1999 });
+    await addTx({ accountId: account.id, date: "2026-11-01", amount: -700 });
+    await ok<ScheduleDto>("POST", "/schedules", {
+      accountId: account.id,
+      startDate: "2026-11-15",
+      interval: "monthly",
+      amount: -250000,
+      payeeName: "Czynsz",
+      enabled: true,
+    });
+    await postDueSchedules(t.db, "2026-11-20", (_id, error) => {
+      throw error;
+    });
+
+    const payload = {
+      accountId: account.id,
+      rows: [
+        { date: "2026-11-20", amount: -5000, payeeName: "BIEDRONKA 1234 WARSZAWA" },
+        { date: "2026-11-11", amount: -1999, payeeName: "Netflix" },
+        { date: "2026-11-11", amount: -1999, payeeName: "Netflix" },
+        // 19 days away from the manual entry: too far to be the same payment.
+        { date: "2026-11-20", amount: -700, payeeName: "Kiosk" },
+        { date: "2026-11-16", amount: -250000, payeeName: "Spółdzielnia" },
+      ],
+    };
+    expect(await ok("POST", "/data/import", payload)).toEqual({
+      imported: 1,
+      matched: 4,
+      skipped: 0,
+    });
+    const page = await ok<TransactionPageDto>("GET", `/transactions?accountId=${account.id}`);
+    expect(page.items).toHaveLength(6);
+    expect(page.items.filter((item) => item.cleared === "cleared")).toHaveLength(5);
+    expect(await ok<TransactionDto>("GET", `/transactions/${manual.id}`)).toMatchObject({
+      date: "2026-11-18",
+      categoryId: food,
+      cleared: "cleared",
+    });
+    const balance = (await getAccount(account.id)).balance;
+
+    expect(await ok("POST", "/data/import", payload)).toEqual({
+      imported: 0,
+      matched: 0,
+      skipped: 5,
+    });
+    expect((await getAccount(account.id)).balance).toBe(balance);
+  });
+
+  it("deduplicates retries and concurrent imports while preserving identical statement rows", async () => {
+    const account = await createAccount({ name: "Rachunek" });
+    const row = {
+      date: "2026-11-20",
+      amount: -1234,
+      payeeName: "Sklep",
+      memo: '=DANGEROUS("formula")',
+    };
+    const payload = {
+      accountId: account.id,
+      rows: [row, row, { ...row, externalId: "bank-1" }, { ...row, externalId: "bank-1" }],
+    };
+    const imports = await Promise.all([
+      ok<{ imported: number; skipped: number }>("POST", "/data/import", payload),
+      ok<{ imported: number; skipped: number }>("POST", "/data/import", payload),
+    ]);
+    expect(imports.map((result) => result.imported).sort()).toEqual([0, 3]);
+    expect((await getAccount(account.id)).balance).toBe(-3702);
+    const backup = await ok<{
+      version: number;
+      transactions: { importId: string; source: string; categoryId: string | null }[];
+      history: { action: string }[];
+    }>("GET", "/data/backup.json");
+    expect(backup.version).toBe(1);
+    expect(new Set(backup.transactions.map((entry) => entry.importId)).size).toBe(3);
+    expect(backup.transactions).toEqual(
+      Array.from({ length: 3 }, () => expect.objectContaining({ source: "csv", categoryId: null })),
+    );
+    expect(backup.history.filter(({ action }) => action === "transaction.import")).toHaveLength(1);
+    const csv = await t.request({
+      method: "GET",
+      url: `/api/budgets/${budgetId}/data/transactions.csv`,
+      cookie,
+    });
+    expect(csv.statusCode).toBe(200);
+    expect(csv.headers["content-type"]).toContain("text/csv");
+    expect(csv.body).toContain(',-12.34,"PLN"');
+    expect(csv.body).toContain(`"'=DANGEROUS(""formula"")"`);
+  });
+
+  it("enforces account scope and separates viewer exports from owner backups", async () => {
+    const token = await t.invite(cookie);
+    const viewer = await t.register("Ola", "viewer@example.com", { inviteToken: token });
+    await ok("POST", "/members", { email: "viewer@example.com", role: "viewer" });
+    const account = await createAccount({ name: "Rachunek" });
+    const payload = { accountId: account.id, rows: [{ date: "2026-11-20", amount: 100 }] };
+    expect((await call("POST", "/data/import", payload, viewer.cookie)).status).toBe(403);
+    expect((await call("GET", "/data/backup.json", undefined, viewer.cookie)).status).toBe(403);
+    const exported = await call<Record<string, unknown>>(
+      "GET",
+      "/data/budget.json",
+      undefined,
+      viewer.cookie,
+    );
+    expect(exported.status).toBe(200);
+    expect(exported.body).not.toHaveProperty("members");
+    expect(exported.body).not.toHaveProperty("history");
+    const other = await t.request({
+      method: "POST",
+      url: "/api/budgets",
+      cookie,
+      payload: { name: "Other" },
+    });
+    const foreignImport = await t.request({
+      method: "POST",
+      url: `/api/budgets/${other.json().id}/data/import`,
+      cookie,
+      payload,
+    });
+    expect(foreignImport.statusCode).toBe(404);
+  });
+});
+
+describe("scheduled transactions", () => {
+  it("posts due occurrences exactly once, skips occurrences missed during a pause, and preserves original dates", async () => {
+    const account = await createAccount({ name: "Konto" });
+    const food = await createCategory("Codzienne", "Jedzenie");
+    const input = {
+      accountId: account.id,
+      startDate: "2026-01-31",
+      interval: "monthly",
+      amount: -6500,
+      categoryId: food,
+      payeeName: "Abonament",
+      enabled: true,
+    };
+    const rule = await ok<ScheduleDto>("POST", "/schedules", input);
+    function fail(_id: string, error: unknown) {
+      throw error;
+    }
+    await Promise.all([
+      postDueSchedules(t.db, "2026-02-28", fail),
+      postDueSchedules(t.db, "2026-02-28", fail),
+    ]);
+    expect((await ok<ScheduleDto[]>("GET", "/schedules"))[0]?.nextDate).toBe("2026-03-31");
+    const path = `/schedules/${rule.id}`;
+    await ok("PUT", path, { ...input, enabled: false });
+    await postDueSchedules(t.db, "2026-04-30", fail);
+    expect((await getAccount(account.id)).balance).toBe(-13000);
+    // Resumed mid-April: March is skipped, April 30 is still ahead.
+    t.setToday("2026-04-15");
+    const resumed = await ok<ScheduleDto>("PUT", path, { ...input, amount: -7000 });
+    expect(resumed).toMatchObject({ enabled: true, nextDate: "2026-04-30" });
+    await postDueSchedules(t.db, "2026-04-30", fail);
+    expect((await getAccount(account.id)).balance).toBe(-20000);
+    // Editing an active schedule keeps its position in the series.
+    await ok("PUT", path, { ...input, amount: -7000, memo: "Nowa umowa" });
+    expect((await ok<ScheduleDto[]>("GET", "/schedules"))[0]?.nextDate).toBe("2026-05-31");
+    const backup = await ok<{
+      transactions: { date: string; amount: number; source: string; categoryId: string }[];
+      schedules: ScheduleDto[];
+    }>("GET", "/data/backup.json");
+    expect(backup.schedules[0]?.nextDate).toBe("2026-05-31");
+    expect(
+      backup.transactions.map(({ date, amount, source, categoryId }) => [
+        date,
+        amount,
+        source,
+        categoryId,
+      ]),
+    ).toEqual([
+      ["2026-01-31", -6500, "scheduled", food],
+      ["2026-02-28", -6500, "scheduled", food],
+      ["2026-04-30", -7000, "scheduled", food],
+    ]);
+    const replacement = await createCategory("Nowe", "Abonamenty");
+    await ok("DELETE", `/categories/${food}`, { reassignTo: replacement });
+    expect((await ok<ScheduleDto[]>("GET", "/schedules"))[0]?.categoryId).toBe(replacement);
+    await ok("DELETE", path);
+    await postDueSchedules(t.db, "2026-06-30", fail);
+    expect((await getAccount(account.id)).balance).toBe(-20000);
+  });
+
+  it("rejects writes by viewers and accounts outside the budget", async () => {
+    const partner = await t.register("Ola", "viewer@example.com", {
+      inviteToken: await t.invite(cookie),
+    });
+    await ok("POST", "/members", { email: "viewer@example.com", role: "viewer" });
+    const account = await createAccount({ name: "Bank" });
+    const payload = {
+      accountId: account.id,
+      startDate: "2026-12-15",
+      interval: "weekly",
+      amount: -500,
+    };
+    expect((await call("POST", "/schedules", payload, partner.cookie)).status).toBe(403);
+    expect((await call("GET", "/schedules", undefined, partner.cookie)).status).toBe(200);
+    const other = await t.request({
+      method: "POST",
+      url: "/api/budgets",
+      cookie,
+      payload: { name: "Private" },
+    });
+    expect(
+      (
+        await t.request({
+          method: "POST",
+          url: `/api/budgets/${other.json().id}/schedules`,
+          cookie,
+          payload,
+        })
+      ).statusCode,
+    ).toBe(404);
   });
 });

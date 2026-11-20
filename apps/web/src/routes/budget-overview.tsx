@@ -19,6 +19,7 @@ import {
   Target,
   Trash2,
   TriangleAlert,
+  Wallet,
 } from "lucide-react";
 import { type DragEvent, type FormEvent, type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -28,7 +29,6 @@ import { AssignedInput, MoveMoneyDialog } from "@/components/budget-assignment";
 import { CategoryGoalDialog, GoalProgress } from "@/components/category-goal";
 import { Money } from "@/components/money";
 import { MonthSwitcher } from "@/components/month-switcher";
-import { PageHeader } from "@/components/page-header";
 import { useQuickAdd } from "@/components/quick-add";
 import { ResponsiveModal } from "@/components/responsive-modal";
 import { Button } from "@/components/ui/button";
@@ -298,7 +298,10 @@ export function BudgetOverviewPage({ budgetId }: { budgetId: string }) {
   const { data: budget } = useSuspenseQuery(budgetQuery(budgetId));
   const { data: groups } = useSuspenseQuery(categoriesQuery(budgetId));
   const { data: accounts } = useSuspenseQuery(accountsQuery(budgetId));
-  const [month, setMonth] = useState(currentMonth());
+  const [{ month, direction }, setPeriod] = useState({
+    month: currentMonth(),
+    direction: "initial",
+  });
   const activity = useQuery(activityQuery(budgetId, month)).data;
   const monthQuery = useQuery(budgetMonthQuery(budgetId, month));
   const monthly = monthQuery.data;
@@ -313,7 +316,10 @@ export function BudgetOverviewPage({ budgetId }: { budgetId: string }) {
   const { canEdit } = budgetPermissions(budget.role);
 
   function changeMonth(delta: number) {
-    setMonth((previous) => addMonths(previous, delta));
+    setPeriod((previous) => ({
+      month: addMonths(previous.month, delta),
+      direction: delta < 0 ? "previous" : "next",
+    }));
     setMoveFrom(null);
   }
   useHotkey("ArrowLeft", () => changeMonth(-1), !moveFrom && !dialog && !deleting && !goal);
@@ -383,36 +389,95 @@ export function BudgetOverviewPage({ budgetId }: { budgetId: string }) {
     reorder(dragging, groupId, beforeId);
   }
 
+  const totals =
+    monthly &&
+    Object.values(monthly.categories).reduce(
+      (sum, category) => ({
+        assigned: sum.assigned + category.assigned,
+        overspent: sum.overspent + Math.max(0, -category.available),
+      }),
+      { assigned: 0, overspent: 0 },
+    );
+
   return (
     <>
-      <PageHeader
-        title={budget.name}
-        actions={<MonthSwitcher month={month} onChange={changeMonth} />}
-      />
+      <header className="mb-5 flex flex-wrap items-end justify-between gap-x-6 gap-y-3 sm:mb-7">
+        <h1 className="min-w-0 break-words font-serif text-4xl leading-tight tracking-tight sm:text-5xl">
+          {budget.name}
+        </h1>
+        <div className="rounded-2xl border bg-card p-0.5 shadow-xs">
+          <MonthSwitcher month={month} onChange={changeMonth} />
+        </div>
+      </header>
 
-      <section className="mb-4 rounded-xl border bg-card px-4 py-3">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="font-semibold">{t("ledger.readyToAssign")}</h2>
-          {monthly ? (
-            <Money
-              budgetId={budgetId}
-              value={monthly.readyToAssign}
-              className={cn("font-semibold", monthly.readyToAssign < 0 && "text-destructive")}
-            />
-          ) : monthQuery.isError ? (
-            <Button variant="outline" size="sm" onClick={() => void monthQuery.refetch()}>
-              {t("common.retry")}
-            </Button>
-          ) : (
-            <span role="status">{t("categories.loadingBudget")}</span>
+      <section
+        key={month}
+        data-direction={direction}
+        className="budget-summary relative isolate mb-6 overflow-hidden rounded-3xl p-5 text-white shadow-sm sm:p-7"
+      >
+        <div className="relative grid items-end gap-5 sm:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] sm:gap-6">
+          <div className="min-w-0">
+            <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold text-emerald-100">
+              <Wallet className="size-4" aria-hidden="true" />
+              {t("ledger.readyToAssign")}
+            </h2>
+            {monthly ? (
+              <Money
+                budgetId={budgetId}
+                key={monthly.readyToAssign}
+                value={monthly.readyToAssign}
+                colored={false}
+                className={cn(
+                  "budget-balance-change block max-w-full overflow-x-auto text-4xl leading-tight font-semibold tracking-tight sm:text-5xl",
+                  monthly.readyToAssign < 0 && "text-orange-200",
+                )}
+              />
+            ) : monthQuery.isError ? (
+              <Button
+                variant="outline"
+                size="sm"
+                className="bg-transparent text-white"
+                onClick={() => void monthQuery.refetch()}
+              >
+                {t("common.retry")}
+              </Button>
+            ) : (
+              <span role="status" className="text-sm text-emerald-100">
+                {t("categories.loadingBudget")}
+              </span>
+            )}
+            {monthly && monthly.assignedInFuture !== 0 && (
+              <p className="mt-2 text-sm text-emerald-100">
+                {t("ledger.assignedInFuture")}{" "}
+                <Money budgetId={budgetId} value={monthly.assignedInFuture} colored={false} />
+              </p>
+            )}
+          </div>
+          {totals && (
+            <dl className="grid min-w-0 grid-cols-2 gap-3 border-t border-white/20 pt-4 sm:border-t-0 sm:border-l sm:pt-0 sm:pl-6">
+              <div className="min-w-0">
+                <dt className="text-xs text-emerald-100 sm:text-sm">{t("categories.assigned")}</dt>
+                <dd className="overflow-x-auto text-lg font-semibold">
+                  <Money budgetId={budgetId} value={totals.assigned} colored={false} />
+                </dd>
+              </div>
+              <div className="min-w-0">
+                <dt className="text-xs text-emerald-100 sm:text-sm">{t("ledger.overBudget")}</dt>
+                <dd
+                  className={cn(
+                    "flex items-baseline gap-1 overflow-x-auto text-lg font-semibold",
+                    totals.overspent > 0 && "text-orange-200",
+                  )}
+                >
+                  {totals.overspent > 0 && (
+                    <TriangleAlert className="size-3.5 shrink-0" aria-hidden="true" />
+                  )}
+                  <Money budgetId={budgetId} value={totals.overspent} colored={false} />
+                </dd>
+              </div>
+            </dl>
           )}
         </div>
-        {monthly && monthly.assignedInFuture !== 0 && (
-          <p className="mt-1 text-sm text-muted-foreground">
-            {t("ledger.assignedInFuture")}{" "}
-            <Money budgetId={budgetId} value={monthly.assignedInFuture} colored={false} />
-          </p>
-        )}
       </section>
 
       {canEdit && (accounts.length === 0 || !hasCategories) && (
@@ -435,7 +500,7 @@ export function BudgetOverviewPage({ budgetId }: { budgetId: string }) {
         </Link>
       )}
 
-      <div className="grid gap-4">
+      <div className="budget-categories grid gap-4">
         {overviewGroups.map((group) => {
           const categories = group.categories.filter((c) => showHidden || !c.hidden);
           const activityLabel = t(
@@ -446,13 +511,13 @@ export function BudgetOverviewPage({ budgetId }: { budgetId: string }) {
             <section
               key={group.id}
               className={cn(
-                "overflow-hidden rounded-xl border bg-card",
+                "budget-group overflow-hidden rounded-2xl border bg-card shadow-xs",
                 group.hidden && "opacity-60",
               )}
             >
               {/* biome-ignore lint/a11y/noStaticElementInteractions: the drop target has an equivalent keyboard command in each category menu */}
               <header
-                className="flex items-center gap-2 bg-muted/50 px-4 py-2"
+                className="flex items-center gap-2 border-b bg-muted/65 px-3 py-2.5 sm:px-4"
                 onDragOver={!group.isSystem && canEdit ? dragOver : undefined}
                 onDrop={
                   !group.isSystem && canEdit ? (event) => drop(event, group.id, null) : undefined
@@ -470,7 +535,7 @@ export function BudgetOverviewPage({ budgetId }: { budgetId: string }) {
                 <Money
                   budgetId={budgetId}
                   value={total}
-                  className="w-28 text-right text-sm font-medium"
+                  className="text-right text-sm font-medium sm:min-w-24"
                 />
                 {canEdit && !group.isSystem && (
                   <DropdownMenu>
@@ -517,13 +582,13 @@ export function BudgetOverviewPage({ budgetId }: { budgetId: string }) {
                   </DropdownMenu>
                 )}
               </header>
-              <div className="grid grid-cols-[minmax(0,1.4fr)_repeat(3,minmax(0,1fr))_1.75rem] items-center gap-1 px-2 py-1 text-right text-xs text-muted-foreground sm:grid-cols-[minmax(0,1fr)_repeat(3,minmax(0,6.5rem))_1.75rem] sm:gap-2 sm:px-4">
+              <div className="grid grid-cols-[minmax(0,1.4fr)_repeat(3,minmax(0,1fr))_1.75rem] items-center gap-1 px-2 py-2 text-right text-xs text-muted-foreground sm:grid-cols-[minmax(0,1fr)_repeat(3,minmax(0,6.5rem))_1.75rem] sm:gap-2 sm:px-4">
                 <span />
                 <span>{t("categories.assigned")}</span>
                 <span>{activityLabel}</span>
                 <span>{t("categories.available")}</span>
               </div>
-              <ul className="divide-y">
+              <ul className="budget-rows divide-y">
                 {categories.map((category, index) => {
                   const categoryMonth = monthly?.categories[category.id];
                   return (
@@ -536,7 +601,7 @@ export function BudgetOverviewPage({ budgetId }: { budgetId: string }) {
                           : undefined
                       }
                       className={cn(
-                        "grid grid-cols-[minmax(0,1.4fr)_repeat(3,minmax(0,1fr))_1.75rem] items-center gap-1 px-2 py-2 text-xs sm:grid-cols-[minmax(0,1fr)_repeat(3,minmax(0,6.5rem))_1.75rem] sm:gap-2 sm:px-4 sm:text-sm",
+                        "grid grid-cols-[minmax(0,1.4fr)_repeat(3,minmax(0,1fr))_1.75rem] items-center gap-1 px-2 py-2.5 text-xs transition-colors hover:bg-muted/30 sm:grid-cols-[minmax(0,1fr)_repeat(3,minmax(0,6.5rem))_1.75rem] sm:gap-2 sm:px-4 sm:text-sm",
                         (category.hidden || dragging === category.id) && "opacity-60",
                       )}
                     >
@@ -557,7 +622,7 @@ export function BudgetOverviewPage({ budgetId }: { budgetId: string }) {
                             <GripVertical className="size-3.5 text-muted-foreground" />
                           </span>
                         )}
-                        <span className="truncate" title={category.name}>
+                        <span className="truncate font-medium" title={category.name}>
                           {category.name}
                         </span>
                         {category.hidden && (
@@ -594,7 +659,7 @@ export function BudgetOverviewPage({ budgetId }: { budgetId: string }) {
                           <Button
                             variant="ghost"
                             size="sm"
-                            className="justify-end px-0 text-xs sm:text-sm"
+                            className="budget-available justify-self-end rounded-full bg-emerald-50 px-1.5 font-semibold text-xs hover:bg-emerald-100 sm:px-2.5 sm:text-sm dark:bg-emerald-950 dark:hover:bg-emerald-900"
                             aria-label={`${t("categories.move")} · ${category.name}`}
                             onClick={() => setMoveFrom(category)}
                           >

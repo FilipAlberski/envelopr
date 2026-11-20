@@ -7,6 +7,8 @@ export interface AppDeps {
   config: Config;
   db: Db;
   auth: Auth;
+  /** Today's date ("YYYY-MM-DD") in the server's calendar; injectable for tests. */
+  today?: () => string;
 }
 
 export interface BudgetContext {
