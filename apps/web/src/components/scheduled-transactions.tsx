@@ -268,7 +268,9 @@ export function ScheduledTransactions({
           <CardDescription>{t("schedules.hint")}</CardDescription>
         </CardHeader>
         <CardContent className="grid gap-3">
-          {query.isError && <p role="alert">{errorMessage(query.error, t("common.error"))}</p>}
+          {query.isError && !query.data && (
+            <p role="alert">{errorMessage(query.error, t("common.error"))}</p>
+          )}
           {query.isPending && <p role="status">{t("common.loading")}</p>}
           {query.isSuccess && items.length === 0 && (
             <p className="text-sm text-muted-foreground">{t("schedules.empty")}</p>

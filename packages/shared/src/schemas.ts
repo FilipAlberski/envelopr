@@ -175,7 +175,14 @@ const transactionFields = {
   subtransactions: z.array(subtransactionInputSchema).max(50).optional(),
 };
 
-export const createTransactionSchema = z.object(transactionFields);
+export const createTransactionSchema = z.object({
+  ...transactionFields,
+  /**
+   * Optional id chosen by the client, so a transaction queued offline can be retried
+   * without creating duplicates.
+   */
+  id: idSchema.optional(),
+});
 export type CreateTransactionInput = z.input<typeof createTransactionSchema>;
 
 export const updateTransactionSchema = z.object(transactionFields).partial();

@@ -16,19 +16,30 @@ export class ApiError extends Error {
 
 type Method = "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
 
-export async function api<T>(path: string, options: { method?: Method; body?: unknown } = {}) {
+export async function api<T>(
+  path: string,
+  options: { method?: Method; body?: unknown /** Milliseconds. */; timeout?: number } = {},
+) {
   const res = await fetch(path, {
     method: options.method ?? "GET",
     credentials: "same-origin",
     headers: options.body !== undefined ? { "content-type": "application/json" } : undefined,
     body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+    signal: options.timeout ? AbortSignal.timeout(options.timeout) : undefined,
   });
   if (res.status === 204) return undefined as T;
   const text = await res.text();
-  const data = text ? JSON.parse(text) : undefined;
-  if (!res.ok) throw new ApiError(res.status, data ?? {});
-  return data as T;
+  if (!res.ok) {
+    // A reverse proxy may answer with an HTML error page when the app is down.
+    let body: Partial<ApiErrorDto> = {};
+    try {
+      body = text ? JSON.parse(text) : {};
+    } catch {}
+    throw new ApiError(res.status, body);
+  }
+  return (text ? JSON.parse(text) : undefined) as T;
 }
 
+/** The server's (Polish) message, or the fallback for network failures and unknown errors. */
 export const errorMessage = (err: unknown, fallback: string) =>
-  err instanceof Error && err.message ? err.message : fallback;
+  err instanceof ApiError && err.message ? err.message : fallback;

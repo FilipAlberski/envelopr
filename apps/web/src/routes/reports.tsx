@@ -52,7 +52,9 @@ export function ReportsPage({ budgetId }: { budgetId: string }) {
         </div>
       </div>
       {report.isPending && <p role="status">{t("common.loading")}</p>}
-      {report.isError && <p role="alert">{errorMessage(report.error, t("common.error"))}</p>}
+      {report.isError && !report.data && (
+        <p role="alert">{errorMessage(report.error, t("common.error"))}</p>
+      )}
       {report.data && (
         <div className="grid gap-4">
           <Card>

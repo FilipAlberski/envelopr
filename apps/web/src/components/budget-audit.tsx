@@ -52,7 +52,9 @@ export function BudgetAudit({ budgetId }: { budgetId: string }) {
       </CardHeader>
       <CardContent className="grid gap-3">
         {query.isPending && <p role="status">{t("common.loading")}</p>}
-        {query.isError && <p role="alert">{errorMessage(query.error, t("common.error"))}</p>}
+        {query.isError && !query.data && (
+          <p role="alert">{errorMessage(query.error, t("common.error"))}</p>
+        )}
         {query.isSuccess && entries.length === 0 && <p>{t("audit.empty")}</p>}
         <ul className="divide-y">
           {entries.map((entry) => {

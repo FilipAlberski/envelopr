@@ -1,6 +1,22 @@
 import type { Translations } from "./pl";
 
 export const en: Translations = {
+  offline: {
+    title: "Sync",
+    queued:
+      "Can't reach the server. The transaction is saved on this device and will be sent later.",
+    unavailable: "Can't reach the server. Without a connection you can only add new transactions.",
+    savedData: "Can't reach the server. Showing data from the last connection.",
+    waiting_one: "{{count}} transaction waiting to be sent.",
+    waiting_few: "{{count}} transactions waiting to be sent.",
+    waiting_many: "{{count}} transactions waiting to be sent.",
+    waiting_other: "{{count}} transactions waiting to be sent.",
+    sendNow: "Send now",
+    rejected: "The server rejected the transaction from {{date}} {{payee}}",
+    discard: "Discard transaction",
+    updated: "A new version of the app is available.",
+    reload: "Reload",
+  },
   common: {
     appName: "Envelopr",
     save: "Save",

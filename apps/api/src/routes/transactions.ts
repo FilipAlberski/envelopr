@@ -30,6 +30,26 @@ type PayeeParams = { Params: { budgetId: string; payeeId: string } };
 
 const escapeLike = (value: string) => value.replace(/[\\%_]/g, (c) => `\\${c}`);
 
+/** The transaction a client already created with this id, if it belongs to the budget. */
+async function existingClientTransaction(db: AppDeps["db"], budgetId: string, id: string) {
+  const [row] = await db
+    .select({ budgetId: transactions.budgetId })
+    .from(transactions)
+    .where(eq(transactions.id, id));
+  if (!row) return null;
+  if (row.budgetId !== budgetId) {
+    throw conflict("Transakcja o tym identyfikatorze już istnieje", "transaction_exists");
+  }
+  return getTransactionDto(db, budgetId, id);
+}
+
+function isUniqueViolation(error: unknown): boolean {
+  for (let current = error; current instanceof Object; current = (current as Error).cause) {
+    if ((current as { code?: unknown }).code === "23505") return true;
+  }
+  return false;
+}
+
 export async function transactionRoutes(app: FastifyInstance, deps: AppDeps & { guards: Guards }) {
   const { db, guards } = deps;
   const viewer = guards.requireBudgetRole("viewer");
@@ -172,18 +192,33 @@ export async function transactionRoutes(app: FastifyInstance, deps: AppDeps & { 
     const budgetId = request.budget!.id;
     // biome-ignore lint/style/noNonNullAssertion: guaranteed by guard
     const userId = request.user!.id;
-    const id = await db.transaction(async (tx) => {
-      const created = await createTransaction(tx, budgetId, userId, input);
-      await audit(tx, {
-        budgetId,
-        userId,
-        action: "transaction.create",
-        entityType: "transaction",
-        entityId: created,
-        data: { amount: input.amount, date: input.date, accountId: input.accountId },
+    if (input.id) {
+      // A retried offline submission: answer with the transaction created the first time.
+      const replay = await existingClientTransaction(db, budgetId, input.id);
+      if (replay) return replay;
+    }
+    const id = await db
+      .transaction(async (tx) => {
+        const created = await createTransaction(tx, budgetId, userId, input);
+        await audit(tx, {
+          budgetId,
+          userId,
+          action: "transaction.create",
+          entityType: "transaction",
+          entityId: created,
+          data: { amount: input.amount, date: input.date, accountId: input.accountId },
+        });
+        return created;
+      })
+      .catch(async (error: unknown) => {
+        // Two retries of the same submission raced; the other one created it.
+        if (input.id && isUniqueViolation(error)) {
+          const replay = await existingClientTransaction(db, budgetId, input.id);
+          if (replay) return null;
+        }
+        throw error;
       });
-      return created;
-    });
+    if (!id) return existingClientTransaction(db, budgetId, input.id ?? "");
     reply.status(201);
     return getTransactionDto(db, budgetId, id);
   });

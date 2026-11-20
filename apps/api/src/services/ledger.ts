@@ -362,6 +362,7 @@ export async function createTransaction(
   const [row] = await tx
     .insert(transactions)
     .values({
+      ...(raw.id ? { id: raw.id } : {}),
       budgetId,
       accountId: input.accountId,
       date: input.date,

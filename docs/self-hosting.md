@@ -38,13 +38,56 @@ labels:
   - traefik.http.services.envelopr.loadbalancer.server.port=3000
 ```
 
-If you only use it on your LAN or over Tailscale/WireGuard, plain HTTP works — but HTTPS is
-strongly recommended (session cookies are only marked `Secure` on HTTPS).
+Use HTTPS even on a private network: browsers only install the app (PWA), keep it working
+offline and allow passkeys in a secure context, and session cookies are only marked `Secure`
+on HTTPS. Plain `http://192.168.x.x` works in a browser tab, without those features.
+
+### Wildcard certificate on a private network
+
+With your own domain you can get a free Let's Encrypt wildcard certificate (e.g.
+`*.example.com`) through a DNS-01 challenge: the proxy proves ownership with a TXT record via
+your DNS provider's API, so no router ports are opened and no public A records are needed.
+Resolve `envelopr.example.com` to the proxy on the LAN (Pi-hole/router DNS) and, away from
+home, through Tailscale split DNS. Point the proxy at the host and `ENVELOPR_PORT`, set
+`APP_URL=https://envelopr.example.com`, and don't publish the database port. Envelopr trusts
+`X-Forwarded-*` headers from the proxy.
+
+### Plain HTTP on a private network
+
+Envelopr also works over plain HTTP in the browser, e.g. at `http://192.168.1.10:3000` or at
+the Tailscale address `http://<machine>:3000`. Set `APP_URL` to exactly the address you type
+(scheme, host and port); logins from another address are rejected unless it is listed in
+`TRUSTED_ORIGINS` (comma-separated). Without HTTPS, passkeys and the installed app are not
+available; new transactions are still queued while the page stays open and the connection
+drops, and sent when it returns.
+
+### Private access with Tailscale (recommended for a household)
+
+Tailscale keeps Envelopr off the public internet while your phones reach it from anywhere,
+and gives it an HTTPS name:
+
+1. Install Tailscale on the server and on both phones, signed in to the same tailnet.
+2. In the Tailscale admin console enable **MagicDNS** and **HTTPS certificates**.
+3. On the server: `tailscale serve --bg 3000` — Envelopr is now at
+   `https://<machine>.<tailnet>.ts.net`.
+4. Set `APP_URL` to that address and restart Envelopr.
+5. Open the address on each phone and add it to the home screen (Safari: Share → Add to Home
+   Screen; Chrome: Install app).
 
 Passkeys require a secure context (HTTPS or local development on localhost). Open Envelopr
 using the hostname configured in `APP_URL` because WebAuthn credentials are bound to that
 hostname. For a homelab opened at an address like `http://192.168.1.10`, configure HTTPS
 and use the matching hostname in both `APP_URL` and the browser.
+
+## Offline use
+
+The installed app keeps its files and the last loaded budget data on the device for 30 days
+(cleared on logout), so it opens without a connection to the server and shows the saved
+numbers with a notice. New transactions added offline wait on the device and are sent
+automatically when the server is reachable again (or with **Send now**); each carries its own
+id, so a retry never creates a duplicate. Editing, deleting, assigning money and other changes
+need a connection. iOS may delete the data of a home-screen app that has not been opened for
+several weeks.
 
 ## Import and export a budget
 

@@ -20,6 +20,7 @@ import { AccountDialog } from "./account-dialog";
 import { BudgetSwitcher } from "./budget-switcher";
 import { Logo } from "./logo";
 import { Money } from "./money";
+import { PendingSync } from "./pending-sync";
 import { QuickAddProvider, useQuickAdd } from "./quick-add";
 import { UserMenu } from "./user-menu";
 
@@ -259,6 +260,7 @@ export function AppShell({ me, children }: { me: UserDto; children: ReactNode })
         </header>
 
         <main className="mx-auto w-full max-w-6xl min-w-0 px-4 pt-6 pb-28 md:px-8 md:pt-9 md:pb-10">
+          <PendingSync me={me} />
           {children}
         </main>
         <MobileNav budgetId={budgetId} />

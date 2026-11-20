@@ -984,3 +984,54 @@ describe("scheduled transactions", () => {
     ).toBe(404);
   });
 });
+
+describe("offline submissions", () => {
+  it("creates a transaction with a client id once, however often it is retried", async () => {
+    const account = await createAccount({ name: "Konto" });
+    const id = crypto.randomUUID();
+    const body = {
+      id,
+      accountId: account.id,
+      date: "2026-11-20",
+      amount: -1500,
+      payeeName: "Kiosk",
+    };
+    const first = await call<TransactionDto>("POST", "/transactions", body);
+    expect(first.status).toBe(201);
+    expect(first.body.id).toBe(id);
+    const retries = await Promise.all([
+      call<TransactionDto>("POST", "/transactions", body),
+      call<TransactionDto>("POST", "/transactions", body),
+    ]);
+    expect(retries.map((r) => [r.status, r.body.id])).toEqual([
+      [200, id],
+      [200, id],
+    ]);
+    const racing = crypto.randomUUID();
+    const raced = await Promise.all(
+      [1, 2, 3].map(() => call<TransactionDto>("POST", "/transactions", { ...body, id: racing })),
+    );
+    expect(raced.map((r) => r.body.id)).toEqual([racing, racing, racing]);
+    expect((await getAccount(account.id)).balance).toBe(-3000);
+
+    const other = await t.request({
+      method: "POST",
+      url: "/api/budgets",
+      cookie,
+      payload: { name: "Prywatny" },
+    });
+    const otherAccount = await t.request({
+      method: "POST",
+      url: `/api/budgets/${other.json().id}/accounts`,
+      cookie,
+      payload: { name: "Inne", type: "checking" },
+    });
+    const foreign = await t.request({
+      method: "POST",
+      url: `/api/budgets/${other.json().id}/transactions`,
+      cookie,
+      payload: { ...body, accountId: otherAccount.json().id },
+    });
+    expect(foreign.statusCode).toBe(409);
+  });
+});

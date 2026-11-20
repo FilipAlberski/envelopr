@@ -37,6 +37,8 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { ApiError, api } from "./api";
+import { enqueue, isConnectionError, postTransaction, setServerReachable } from "./outbox";
+import { newId } from "./utils";
 
 export const queryKeys = {
   instance: ["instance"] as const,
@@ -381,10 +383,31 @@ export const useReconcileAccount = (budgetId: string) =>
     }),
   );
 
-export const useCreateTransaction = (budgetId: string) =>
-  useLedgerMutation(budgetId, (input: CreateTransactionInput) =>
-    api<TransactionDto>(`/api/budgets/${budgetId}/transactions`, { method: "POST", body: input }),
-  );
+export type CreateTransactionResult =
+  | { queued: false; transaction: TransactionDto }
+  | { queued: true };
+
+/** Creates a transaction, or queues it on the device when the server cannot be reached. */
+export function useCreateTransaction(budgetId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    // Try even when the browser reports no network, so the fallback below always runs.
+    networkMode: "always",
+    mutationFn: async (input: CreateTransactionInput): Promise<CreateTransactionResult> => {
+      const body = { ...input, id: input.id ?? newId() };
+      try {
+        return { queued: false, transaction: await postTransaction(budgetId, body) };
+      } catch (error) {
+        const me = qc.getQueryData(meQuery.queryKey);
+        if (!me || !isConnectionError(error)) throw error;
+        setServerReachable(false);
+        await enqueue({ id: body.id, budgetId, userId: me.id, input: body, createdAt: Date.now() });
+        return { queued: true };
+      }
+    },
+    onSuccess: (result) => (result.queued ? undefined : invalidateLedger(qc, budgetId)),
+  });
+}
 
 export const useUpdateTransaction = (budgetId: string) =>
   useLedgerMutation(budgetId, ({ id, ...input }: UpdateTransactionInput & { id: string }) =>

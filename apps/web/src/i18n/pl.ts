@@ -1,4 +1,19 @@
 export const pl = {
+  offline: {
+    title: "Synchronizacja",
+    queued: "Brak połączenia z serwerem. Transakcja czeka na telefonie i zostanie wysłana później.",
+    unavailable: "Brak połączenia z serwerem. Bez połączenia możesz tylko dodawać nowe transakcje.",
+    savedData: "Brak połączenia z serwerem. Widzisz dane z ostatniego połączenia.",
+    waiting_one: "{{count}} transakcja czeka na wysłanie.",
+    waiting_few: "{{count}} transakcje czekają na wysłanie.",
+    waiting_many: "{{count}} transakcji czeka na wysłanie.",
+    waiting_other: "{{count}} transakcji czeka na wysłanie.",
+    sendNow: "Wyślij teraz",
+    rejected: "Serwer odrzucił transakcję z {{date}} {{payee}}",
+    discard: "Odrzuć transakcję",
+    updated: "Dostępna jest nowa wersja aplikacji.",
+    reload: "Odśwież",
+  },
   common: {
     appName: "Envelopr",
     save: "Zapisz",

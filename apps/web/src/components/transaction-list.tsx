@@ -120,7 +120,8 @@ export function TransactionList({
       </div>
     );
   }
-  if (query.isError) {
+  // With saved data (e.g. offline) keep showing it; the banner explains the connection.
+  if (query.isError && !query.data) {
     return (
       <p className="text-sm text-destructive">{errorMessage(query.error, t("common.error"))}</p>
     );

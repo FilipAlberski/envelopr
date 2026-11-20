@@ -26,6 +26,7 @@ import {
 import { currentLocale } from "@/i18n";
 import { errorMessage } from "@/lib/api";
 import { lastUsedAccount, rememberAccount, useLedgerLookups } from "@/lib/ledger";
+import { isConnectionError } from "@/lib/outbox";
 import {
   budgetQuery,
   useCreateTransaction,
@@ -276,10 +277,11 @@ export function TransactionForm({
     const input = buildInput();
     if (!input) return;
     try {
+      let queued = false;
       if (transaction) await updateTx.mutateAsync({ id: transaction.id, ...input });
-      else await createTx.mutateAsync(input);
+      else ({ queued } = await createTx.mutateAsync(input));
       rememberAccount(budgetId, fromId);
-      toast.success(t("transactions.saved"));
+      toast.success(t(queued ? "offline.queued" : "transactions.saved"));
       if (addAnother) {
         setAmountText("");
         setPayeeId(null);
@@ -292,7 +294,9 @@ export function TransactionForm({
         onDone();
       }
     } catch (err) {
-      toast.error(errorMessage(err, t("common.error")));
+      toast.error(
+        isConnectionError(err) ? t("offline.unavailable") : errorMessage(err, t("common.error")),
+      );
     }
   }
 
@@ -307,12 +311,16 @@ export function TransactionForm({
           onClick: () =>
             createTx
               .mutateAsync(transactionToInput(transaction))
-              .then(() => toast.success(t("transactions.restored")))
+              .then(({ queued }) =>
+                toast.success(t(queued ? "offline.queued" : "transactions.restored")),
+              )
               .catch((err) => toast.error(errorMessage(err, t("common.error")))),
         },
       });
     } catch (err) {
-      toast.error(errorMessage(err, t("common.error")));
+      toast.error(
+        isConnectionError(err) ? t("offline.unavailable") : errorMessage(err, t("common.error")),
+      );
     }
   }
 

@@ -84,6 +84,9 @@ model is ready for CSV import and, later, bank sync.
   - [x] Scheduled transactions (weekly, monthly, yearly).
   - [ ] Bank sync via a PSD2 aggregator (provider interface).
   - [ ] Live updates (SSE).
+  - [x] Offline use of the installed app: saved data (TanStack Query persisted to IndexedDB),
+        app files precached by the service worker, and an outbox for new transactions with
+        client-generated ids (the API replays duplicates). Other edits stay online-only.
   - [ ] Auto-categorisation rules (deferred).
 
 ## UX / UI principles

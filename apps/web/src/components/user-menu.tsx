@@ -12,6 +12,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { authClient } from "@/lib/auth-client";
+import { clearPersistedQueryCache } from "@/lib/persist";
 import { UserAvatar } from "./user-avatar";
 
 export function useLogout() {
@@ -20,6 +21,7 @@ export function useLogout() {
   return async () => {
     await authClient.signOut();
     qc.clear();
+    await clearPersistedQueryCache();
     await navigate({ to: "/login" });
   };
 }

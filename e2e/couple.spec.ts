@@ -533,20 +533,40 @@ test("a couple sets up a shared budget with equal permissions", async ({ page, b
 
   await page.goto(budgetUrl);
 
-  // The installable app can show a fallback without caching private budget data.
+  // Away from home: the installed app opens with saved data and queues new expenses.
   await expect(page.locator('link[rel="manifest"]')).toHaveAttribute(
     "href",
     "/manifest.webmanifest",
   );
-  await page.evaluate(() => navigator.serviceWorker.ready.then(() => undefined));
-  await page.context().setOffline(true);
-  try {
-    await page.reload();
-    await expect(page.getByText("Brak połączenia z serwerem.", { exact: false })).toBeVisible();
-    await expect(page.getByText("Nasz budżet", { exact: true })).toHaveCount(0);
-  } finally {
-    await page.context().setOffline(false);
-  }
+  await ola.goto(`${budgetUrl}/transactions`);
+  await expect(ola.getByRole("button", { name: /Biedronka/ }).first()).toBeVisible();
+  await ola.evaluate(() => navigator.serviceWorker.ready.then(() => undefined));
+  // Wait until the service worker controls the page and the data is saved on the device.
+  await expect
+    .poll(() => ola.evaluate(() => Boolean(navigator.serviceWorker.controller)))
+    .toBe(true);
+  await ola.waitForTimeout(1500);
+  await phone.setOffline(true);
+  await ola.reload();
+  await expect(ola.getByRole("button", { name: /Biedronka/ }).first()).toBeVisible();
+  await ola.getByRole("button", { name: "Dodaj transakcję" }).click();
+  await ola.getByLabel("Kwota").fill("7,50");
+  await ola.getByLabel("Odbiorca").click();
+  await ola.getByPlaceholder("np. Biedronka").fill("Piekarnia offline");
+  await ola.getByRole("option", { name: /Piekarnia offline/ }).click();
+  await ola.getByRole("button", { name: "Zapisz", exact: true }).click();
+  await expect(ola.getByText("Transakcja czeka na telefonie", { exact: false })).toBeVisible();
+  await expect(ola.getByText("1 transakcja czeka na wysłanie.")).toBeVisible();
+  await expect(
+    ola.getByText("Widzisz dane z ostatniego połączenia.", { exact: false }),
+  ).toBeVisible();
+  await ola.screenshot({ path: `${shots}/29-mobile-offline-queue.png` });
+  // Back home: the queue is sent once and the expense shows up for both.
+  await phone.setOffline(false);
+  await expect(ola.getByText("1 transakcja czeka na wysłanie.")).toHaveCount(0);
+  await expect(ola.getByRole("button", { name: /Piekarnia offline.*-7,50/ })).toBeVisible();
+  await page.goto(`${budgetUrl}/transactions`);
+  await expect(page.getByRole("cell", { name: "Piekarnia offline" })).toHaveCount(1);
 
   await phone.close();
 });

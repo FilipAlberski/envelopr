@@ -36,7 +36,21 @@ import {
 } from "@/lib/queries";
 
 async function copyToClipboard(text: string, message: string) {
-  await navigator.clipboard.writeText(text);
+  if (navigator.clipboard) {
+    await navigator.clipboard.writeText(text);
+  } else {
+    // The Clipboard API needs HTTPS; over plain HTTP fall back to a hidden text field.
+    const field = document.createElement("textarea");
+    field.value = text;
+    field.setAttribute("readonly", "");
+    field.style.position = "fixed";
+    field.style.opacity = "0";
+    document.body.append(field);
+    field.select();
+    const copied = document.execCommand("copy");
+    field.remove();
+    if (!copied) throw new Error("copy_failed");
+  }
   toast.success(message);
 }
 

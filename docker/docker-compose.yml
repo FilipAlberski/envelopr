@@ -11,13 +11,16 @@ services:
     container_name: envelopr
     restart: unless-stopped
     ports:
-      - "3000:3000"
+      # Host port; change ENVELOPR_PORT in .env when 3000 is taken (e.g. behind a proxy VM).
+      - "${ENVELOPR_PORT:-3000}:3000"
     environment:
       APP_URL: ${APP_URL:-http://localhost:3000}
       AUTH_SECRET: ${AUTH_SECRET:?Set AUTH_SECRET in .env (openssl rand -base64 48)}
       DATABASE_URL: postgres://envelopr:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/envelopr
       ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-false}
       SESSION_DAYS: ${SESSION_DAYS:-90}
+      TRUSTED_ORIGINS: ${TRUSTED_ORIGINS:-}
+      TZ: ${TZ:-Europe/Warsaw}
     depends_on:
       db:
         condition: service_healthy
