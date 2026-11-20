@@ -1,0 +1,26 @@
+{
+  "name": "envelopr",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Self-hosted envelope budgeting for households",
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "packageManager": "pnpm@12.18.0",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "pnpm --parallel --filter @envelopr/api --filter @envelopr/web dev",
+    "build": "pnpm -r build",
+    "test": "pnpm -r test",
+    "typecheck": "pnpm -r typecheck",
+    "lint": "biome check .",
+    "format": "biome check --write .",
+    "e2e": "pnpm --filter @envelopr/web build && playwright test"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.8",
+    "@playwright/test": "^1.65.1",
+    "typescript": "^7.0.2"
+  }
+}

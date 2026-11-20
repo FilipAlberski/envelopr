@@ -1,0 +1,42 @@
+# Envelopr + PostgreSQL. Usage:
+#   cp .env.example .env   # set AUTH_SECRET, POSTGRES_PASSWORD, APP_URL
+#   docker compose up -d
+# Then open APP_URL and create the admin account.
+
+services:
+  envelopr:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    container_name: envelopr
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      APP_URL: ${APP_URL:-http://localhost:3000}
+      AUTH_SECRET: ${AUTH_SECRET:?Set AUTH_SECRET in .env (openssl rand -base64 48)}
+      DATABASE_URL: postgres://envelopr:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/envelopr
+      ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-false}
+      SESSION_DAYS: ${SESSION_DAYS:-90}
+    depends_on:
+      db:
+        condition: service_healthy
+
+  db:
+    image: postgres:18-alpine
+    container_name: envelopr-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: envelopr
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: envelopr
+    volumes:
+      - envelopr-db:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U envelopr -d envelopr"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  envelopr-db:
