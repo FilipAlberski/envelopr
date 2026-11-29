@@ -5,13 +5,12 @@ import { RouterProvider } from "@tanstack/react-router";
 import { ThemeProvider } from "next-themes";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { toast } from "sonner";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ApiError } from "@/lib/api";
+import { registerServiceWorker } from "@/lib/app-update";
 import { isConnectionError, setServerReachable } from "@/lib/outbox";
 import { persistQueryCache } from "@/lib/persist";
-import i18n from "./i18n";
 import { createAppRouter } from "./router";
 
 const reachability = {
@@ -55,21 +54,4 @@ createRoot(document.getElementById("root")!).render(
   </StrictMode>,
 );
 
-if (import.meta.env.PROD && "serviceWorker" in navigator) {
-  // The app starts from the installed copy; offer a reload once a new version takes over.
-  const hadController = Boolean(navigator.serviceWorker.controller);
-  navigator.serviceWorker.addEventListener("controllerchange", () => {
-    if (!hadController) return;
-    toast(i18n.t("offline.updated"), {
-      duration: Number.POSITIVE_INFINITY,
-      action: { label: i18n.t("offline.reload"), onClick: () => window.location.reload() },
-    });
-  });
-  const register = () =>
-    void navigator.serviceWorker.register("/sw.js").catch((error: unknown) => {
-      console.error("Service worker registration failed", error);
-    });
-  // Startup awaits saved data above, so the page may have finished loading already.
-  if (document.readyState === "complete") register();
-  else window.addEventListener("load", register, { once: true });
-}
+registerServiceWorker();

@@ -10,17 +10,22 @@ import {
   LayoutGrid,
   LogOut,
   type LucideIcon,
+  RefreshCw,
   Repeat,
   Settings2,
   Shield,
   UserCog,
   Users,
 } from "lucide-react";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { toast } from "sonner";
 import { MobileBar } from "@/components/mobile-bar";
 import { useLogout } from "@/components/user-menu";
+import { currentLocale } from "@/i18n";
+import { buildTime, checkForUpdate } from "@/lib/app-update";
 import { budgetQuery, meQuery } from "@/lib/queries";
+import { cn } from "@/lib/utils";
 
 const row =
   "flex w-full items-center gap-3 px-4 py-3 text-left text-[15px] transition-colors active:bg-accent hover:bg-accent/60";
@@ -58,6 +63,51 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
       </h2>
       <ul className="flat-mobile divide-y overflow-hidden rounded-xl border bg-card">{children}</ul>
     </section>
+  );
+}
+
+/** Checks for a newer app version right away (the installed PWA otherwise waits). */
+function UpdateItem() {
+  const { t } = useTranslation();
+  const [checking, setChecking] = useState(false);
+  const version = buildTime
+    ? new Intl.DateTimeFormat(currentLocale(), { dateStyle: "medium", timeStyle: "short" }).format(
+        new Date(buildTime),
+      )
+    : null;
+
+  async function check() {
+    setChecking(true);
+    try {
+      const result = await checkForUpdate();
+      if (result === "latest") toast.success(t("more.upToDate"));
+      if (result === "unsupported") toast(t("more.updateUnsupported"));
+    } catch {
+      toast.error(t("more.updateFailed"));
+    } finally {
+      setChecking(false);
+    }
+  }
+
+  return (
+    <li>
+      <button type="button" className={row} disabled={checking} onClick={() => void check()}>
+        <RefreshCw
+          className={cn("size-5 text-muted-foreground", checking && "animate-spin")}
+          aria-hidden="true"
+        />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate">
+            {checking ? t("more.checkingUpdates") : t("more.checkUpdates")}
+          </span>
+          {version && (
+            <span className="block truncate text-xs text-muted-foreground">
+              {t("more.version", { date: version })}
+            </span>
+          )}
+        </span>
+      </button>
+    </li>
   );
 }
 
@@ -117,6 +167,9 @@ export function BudgetMorePage({ budgetId }: { budgetId: string }) {
             <span className="flex-1">{t("auth.logout")}</span>
           </button>
         </li>
+      </Section>
+      <Section title={t("more.app")}>
+        <UpdateItem />
       </Section>
     </>
   );

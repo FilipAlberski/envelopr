@@ -23,7 +23,7 @@ const reportsQuery = z.object({
   months: z.coerce.number().int().min(1).max(24).default(12),
 });
 const auditQuery = z.object({ after: idSchema.optional() });
-const auditPageSize = 30;
+const auditPageSize = 20;
 
 export async function insightsRoutes(
   app: FastifyInstance,

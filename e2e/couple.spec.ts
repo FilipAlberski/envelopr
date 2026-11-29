@@ -601,6 +601,13 @@ test("a couple sets up a shared budget with equal permissions", async ({ page, b
   await ola.goto(`${budgetUrl}/assign`);
   await expect(ola.getByRole("heading", { name: "Budżetuj" })).toBeVisible();
   await ola.screenshot({ path: `${shots}/31-mobile-assign.png`, fullPage: true });
+  // "More": a compact change history, and a manual update check for the installed app.
+  await ola.getByRole("link", { name: "Więcej" }).click();
+  await ola.getByRole("button", { name: /Sprawdź aktualizacje/ }).click();
+  await expect(ola.getByText(/Masz najnowszą wersję|nie obsługuje aktualizacji/)).toBeVisible();
+  await ola.getByRole("link", { name: "Historia zmian" }).click();
+  await expect(ola.getByRole("heading", { name: "Dziś" })).toBeVisible();
+  await ola.screenshot({ path: `${shots}/31b-mobile-history.png` });
 
   // Away from home: the installed app opens with saved data and queues new expenses.
   await expect(page.locator('link[rel="manifest"]')).toHaveAttribute(
