@@ -6,7 +6,7 @@ import {
   todayIso,
   updateAccountSchema,
 } from "@envelopr/shared";
-import { and, eq, max } from "drizzle-orm";
+import { and, eq, inArray, max } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import type { AppDeps } from "../context.ts";
 import { accounts, categories, categoryGroups, transactions } from "../db/schema.ts";
@@ -195,8 +195,9 @@ export async function accountRoutes(app: FastifyInstance, deps: AppDeps & { guar
   );
 
   /**
-   * Reconciliation: the user confirms the bank's cleared balance. A difference is
-   * booked as an adjustment, then all cleared transactions become reconciled (locked).
+   * Reconciliation: the user confirms the bank's cleared balance. Uncleared transactions the
+   * user ticked as already at the bank are cleared first; a remaining difference is booked as
+   * an adjustment, then all cleared transactions become reconciled (locked).
    */
   app.post<AccountParams>(
     `${base}/:accountId/reconcile`,
@@ -215,8 +216,27 @@ export async function accountRoutes(app: FastifyInstance, deps: AppDeps & { guar
           .from(accounts)
           .where(and(eq(accounts.id, accountId), eq(accounts.budgetId, budgetId)))
           .for("update");
-        const account = await getAccountDto(tx, budgetId, accountId);
-        if (account.closed) throw badRequest("To konto jest zamknięte", "account_closed");
+        const before = await getAccountDto(tx, budgetId, accountId);
+        if (before.closed) throw badRequest("To konto jest zamknięte", "account_closed");
+
+        const clearIds = [...new Set(input.clearTransactionIds ?? [])];
+        if (clearIds.length > 0) {
+          const scope = and(
+            inArray(transactions.id, clearIds),
+            eq(transactions.budgetId, budgetId),
+            eq(transactions.accountId, accountId),
+            eq(transactions.cleared, "uncleared"),
+          );
+          const found = await tx.select({ id: transactions.id }).from(transactions).where(scope);
+          if (found.length !== clearIds.length) {
+            throw badRequest(
+              "Niektóre transakcje zmieniły się w międzyczasie. Odśwież i spróbuj ponownie",
+              "reconcile_stale",
+            );
+          }
+          await tx.update(transactions).set({ cleared: "cleared" }).where(scope);
+        }
+        const account = clearIds.length > 0 ? await getAccountDto(tx, budgetId, accountId) : before;
 
         const diff = input.balance - account.clearedBalance;
         if (diff !== 0) {
@@ -245,7 +265,7 @@ export async function accountRoutes(app: FastifyInstance, deps: AppDeps & { guar
           action: "account.reconcile",
           entityType: "account",
           entityId: accountId,
-          data: { balance: input.balance, adjustment: diff },
+          data: { balance: input.balance, adjustment: diff, cleared: clearIds },
         });
         return diff;
       });

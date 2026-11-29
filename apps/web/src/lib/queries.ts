@@ -200,6 +200,16 @@ export const transactionsQuery = (budgetId: string, filters: TransactionFilters 
     getNextPageParam: (last, pages) => (last.hasMore ? pages.length * PAGE_SIZE : undefined),
   });
 
+/** Uncleared transactions of one account (reconciliation checklist). */
+export const unclearedTransactionsQuery = (budgetId: string, accountId: string) =>
+  queryOptions({
+    queryKey: [...queryKeys.transactions(budgetId), "uncleared", accountId] as const,
+    queryFn: () =>
+      api<TransactionPageDto>(
+        `/api/budgets/${budgetId}/transactions?accountId=${accountId}&cleared=uncleared&limit=500`,
+      ),
+  });
+
 export interface AdminUserDto extends UserDto {
   twoFactorEnabled: boolean;
   createdAt: string;

@@ -15,6 +15,7 @@ import {
   AssignedInput,
   CoverOverspendingDialog,
   MoveMoneyDialog,
+  ReadyToAssignDialog,
 } from "@/components/budget-assignment";
 import { MobileBar } from "@/components/mobile-bar";
 import { Money } from "@/components/money";
@@ -71,7 +72,15 @@ function quickActions(
   ].filter((action) => action.changes.length > 0);
 }
 
-function ReadyToAssignBar({ budgetId, month }: { budgetId: string; month?: BudgetMonthDto }) {
+function ReadyToAssignBar({
+  budgetId,
+  month,
+  onFix,
+}: {
+  budgetId: string;
+  month?: BudgetMonthDto;
+  onFix?: () => void;
+}) {
   const { t } = useTranslation();
   const value = month?.readyToAssign;
   const done = value === 0;
@@ -117,9 +126,14 @@ function ReadyToAssignBar({ budgetId, month }: { budgetId: string; month?: Budge
         {done ? (
           t("assign.allAssigned")
         ) : over ? (
-          t("assign.overAssigned")
+          <span className="hidden sm:inline">{t("assign.overAssigned")}</span>
         ) : (
           <span className="hidden sm:inline">{t("assign.leftHint")}</span>
+        )}
+        {onFix && month && !done && (
+          <Button size="sm" variant={over ? "destructive" : "default"} onClick={onFix}>
+            {over ? t("assign.fix") : t("assign.give")}
+          </Button>
         )}
       </p>
     </div>
@@ -141,14 +155,16 @@ export function BudgetAssignPage({
   const [month, setMonth] = useState(initialMonth);
   const [moveFrom, setMoveFrom] = useState<CategoryDto | null>(null);
   const [coverFor, setCoverFor] = useState<CategoryDto | null>(null);
+  const [fixingReady, setFixingReady] = useState(false);
   const current = useQuery(budgetMonthQuery(budgetId, month)).data;
   const previous = useQuery(budgetMonthQuery(budgetId, addMonths(month, -1))).data;
   const update = useUpdateAssignments(budgetId, month);
   const bulk = useBulkAssignments(budgetId, month);
   const { canEdit } = budgetPermissions(budget.role);
 
-  useHotkey("ArrowLeft", () => setMonth((m) => addMonths(m, -1)), !moveFrom && !coverFor);
-  useHotkey("ArrowRight", () => setMonth((m) => addMonths(m, 1)), !moveFrom && !coverFor);
+  const dialogOpen = Boolean(moveFrom || coverFor || fixingReady);
+  useHotkey("ArrowLeft", () => setMonth((m) => addMonths(m, -1)), !dialogOpen);
+  useHotkey("ArrowRight", () => setMonth((m) => addMonths(m, 1)), !dialogOpen);
 
   const paymentCategories = groups.flatMap((g) => g.categories.filter((c) => c.paymentAccountId));
   const sections = [
@@ -173,8 +189,10 @@ export function BudgetAssignPage({
   async function save(changes: UpdateAssignmentsInput) {
     try {
       await update.mutateAsync(changes);
+      return true;
     } catch (err) {
       failed(err);
+      return false;
     }
   }
 
@@ -245,7 +263,11 @@ export function BudgetAssignPage({
         </div>
       </header>
 
-      <ReadyToAssignBar budgetId={budgetId} month={current} />
+      <ReadyToAssignBar
+        budgetId={budgetId}
+        month={current}
+        onFix={canEdit && categories.length > 0 ? () => setFixingReady(true) : undefined}
+      />
 
       {actions.length > 0 && (
         <section
@@ -393,6 +415,16 @@ export function BudgetAssignPage({
           currency={budget.currency}
           save={save}
           onClose={() => setCoverFor(null)}
+        />
+      )}
+      {fixingReady && current && (
+        <ReadyToAssignDialog
+          budgetId={budgetId}
+          categories={categories}
+          month={current}
+          currency={budget.currency}
+          save={save}
+          onClose={() => setFixingReady(false)}
         />
       )}
       {moveFrom && current && (

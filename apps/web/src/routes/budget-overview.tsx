@@ -32,6 +32,7 @@ import {
   AssignedInput,
   CoverOverspendingDialog,
   MoveMoneyDialog,
+  ReadyToAssignDialog,
 } from "@/components/budget-assignment";
 import { BudgetSwitcher } from "@/components/budget-switcher";
 import { CategoryGoalDialog, GoalProgress } from "@/components/category-goal";
@@ -247,7 +248,7 @@ function MobileCategoryRow({
   canEdit: boolean;
   canMove: boolean;
   currency: string;
-  save: (changes: UpdateAssignmentsInput) => Promise<void>;
+  save: (changes: UpdateAssignmentsInput) => Promise<unknown>;
   onMove: () => void;
   onCover: () => void;
   menu: ReactNode;
@@ -350,53 +351,69 @@ function ReadyToAssignStrip({
   budgetId,
   month,
   value,
+  onFix,
 }: {
   budgetId: string;
   month: string;
   value: BudgetMonthDto;
+  /** Opens the quick fix / assign dialog; absent for viewers. */
+  onFix?: () => void;
 }) {
   const { t } = useTranslation();
   const amount = value.readyToAssign;
   return (
-    <Link
-      to="/budgets/$budgetId/assign"
-      params={{ budgetId }}
-      search={{ month }}
+    <div
       className={cn(
-        "-mx-3 -mt-3 mb-3 flex items-center gap-3 px-4 py-2.5 md:hidden",
+        "-mx-3 -mt-3 mb-3 flex items-center gap-2 px-4 py-2.5 md:hidden",
         amount > 0 && "bg-emerald-600 text-white",
         amount === 0 && "border-b bg-card text-muted-foreground",
         amount < 0 && "bg-destructive text-white",
       )}
     >
-      <span className="min-w-0 flex-1">
-        <Money
-          budgetId={budgetId}
-          value={amount}
-          colored={false}
-          className="block text-lg leading-tight font-semibold"
-        />
-        <span className="block text-xs opacity-90">
-          {amount < 0 ? t("assign.overAssigned") : t("ledger.readyToAssign")}
-          {value.assignedInFuture !== 0 && (
-            <>
-              {" · "}
-              {t("ledger.assignedInFuture")}{" "}
-              <Money budgetId={budgetId} value={value.assignedInFuture} colored={false} />
-            </>
-          )}
-        </span>
-      </span>
-      <span
-        className={cn(
-          "flex shrink-0 items-center gap-1 rounded-full px-3 py-1 text-sm font-semibold",
-          amount === 0 ? "bg-muted text-foreground" : "bg-white/20",
-        )}
+      <Link
+        to="/budgets/$budgetId/assign"
+        params={{ budgetId }}
+        search={{ month }}
+        className="flex min-w-0 flex-1 items-center gap-2"
       >
-        {amount === 0 ? t("assign.allAssignedShort") : t("assign.open")}
-        <ChevronRight className="size-4" aria-hidden="true" />
-      </span>
-    </Link>
+        <span className="min-w-0 flex-1">
+          <Money
+            budgetId={budgetId}
+            value={amount}
+            colored={false}
+            className="block text-lg leading-tight font-semibold"
+          />
+          <span className="block text-xs opacity-90">
+            {amount < 0 ? t("assign.overAssigned") : t("ledger.readyToAssign")}
+            {value.assignedInFuture !== 0 && (
+              <>
+                {" · "}
+                {t("ledger.assignedInFuture")}{" "}
+                <Money budgetId={budgetId} value={value.assignedInFuture} colored={false} />
+              </>
+            )}
+          </span>
+        </span>
+        <span
+          className={cn(
+            "flex shrink-0 items-center gap-1 rounded-full px-3 py-1 text-sm font-semibold",
+            amount === 0 ? "bg-muted text-foreground" : "bg-white/20",
+          )}
+        >
+          {amount === 0 ? t("assign.allAssignedShort") : t("assign.open")}
+          <ChevronRight className="size-4" aria-hidden="true" />
+        </span>
+      </Link>
+      {onFix && amount !== 0 && (
+        <button
+          type="button"
+          onClick={onFix}
+          className="shrink-0 rounded-full bg-white px-3 py-1 text-sm font-semibold text-zinc-900 shadow-xs"
+        >
+          {amount < 0 ? t("assign.fix") : t("assign.give")}
+        </button>
+      )}
+    </div>
   );
 }
 
@@ -494,6 +511,7 @@ export function BudgetOverviewPage({ budgetId }: { budgetId: string }) {
   const updateAssignments = useUpdateAssignments(budgetId, month);
   const [moveFrom, setMoveFrom] = useState<CategoryDto | null>(null);
   const [coverFor, setCoverFor] = useState<CategoryDto | null>(null);
+  const [fixingReady, setFixingReady] = useState(false);
   const mutations = useCategoryMutations(budgetId);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [deleting, setDeleting] = useState<CategoryDto | null>(null);
@@ -511,27 +529,30 @@ export function BudgetOverviewPage({ budgetId }: { budgetId: string }) {
     }));
     setMoveFrom(null);
     setCoverFor(null);
+    setFixingReady(false);
   }
   useHotkey(
     "ArrowLeft",
     () => changeMonth(-1),
-    !moveFrom && !coverFor && !dialog && !deleting && !goal,
+    !moveFrom && !coverFor && !fixingReady && !dialog && !deleting && !goal,
   );
   useHotkey(
     "ArrowRight",
     () => changeMonth(1),
-    !moveFrom && !coverFor && !dialog && !deleting && !goal,
+    !moveFrom && !coverFor && !fixingReady && !dialog && !deleting && !goal,
   );
 
   async function saveAssignments(changes: UpdateAssignmentsInput) {
     try {
       await updateAssignments.mutateAsync(changes);
+      return true;
     } catch (err) {
       toast.error(
         err instanceof ApiError && err.code === "assignment_conflict"
           ? t("categories.assignmentConflict")
           : errorMessage(err, t("common.error")),
       );
+      return false;
     }
   }
 
@@ -613,7 +634,12 @@ export function BudgetOverviewPage({ budgetId }: { budgetId: string }) {
       </header>
 
       {monthly && !isDesktop && (
-        <ReadyToAssignStrip budgetId={budgetId} month={month} value={monthly} />
+        <ReadyToAssignStrip
+          budgetId={budgetId}
+          month={month}
+          value={monthly}
+          onFix={canEdit ? () => setFixingReady(true) : undefined}
+        />
       )}
 
       <section
@@ -656,6 +682,15 @@ export function BudgetOverviewPage({ budgetId }: { budgetId: string }) {
                   {t("assign.open")}
                   <ChevronRight className="size-4" aria-hidden="true" />
                 </Link>
+                {canEdit && monthly.readyToAssign !== 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setFixingReady(true)}
+                    className="inline-flex shrink-0 items-center rounded-full bg-white px-3 py-1 text-sm font-semibold text-zinc-900 transition-colors hover:bg-white/90 focus-visible:outline-2 focus-visible:outline-white"
+                  >
+                    {monthly.readyToAssign < 0 ? t("assign.fix") : t("assign.give")}
+                  </button>
+                )}
               </div>
             ) : monthQuery.isError ? (
               <Button
@@ -1075,6 +1110,16 @@ export function BudgetOverviewPage({ budgetId }: { budgetId: string }) {
           currency={budget.currency}
           save={saveAssignments}
           onClose={() => setCoverFor(null)}
+        />
+      )}
+      {fixingReady && monthly && (
+        <ReadyToAssignDialog
+          budgetId={budgetId}
+          categories={moveCategories}
+          month={monthly}
+          currency={budget.currency}
+          save={saveAssignments}
+          onClose={() => setFixingReady(false)}
         />
       )}
       {moveFrom && monthly && (

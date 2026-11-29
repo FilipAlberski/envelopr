@@ -153,6 +153,7 @@ export async function transactionRoutes(app: FastifyInstance, deps: AppDeps & { 
             eq(transactions.budgetId, budgetId),
             query.accountId ? eq(transactions.accountId, query.accountId) : undefined,
             query.payeeId ? eq(transactions.payeeId, query.payeeId) : undefined,
+            query.cleared ? eq(transactions.cleared, query.cleared) : undefined,
             query.categoryId
               ? or(eq(transactions.categoryId, query.categoryId), inSplit(query.categoryId))
               : undefined,

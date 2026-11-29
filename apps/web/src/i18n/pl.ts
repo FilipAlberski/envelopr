@@ -45,6 +45,18 @@ export const pl = {
     carried: "z poprzednich miesięcy {{amount}}",
     lastMonth: "zeszły miesiąc: przydzielono {{assigned}}, wydano {{spent}}",
     empty: "Dodaj kategorie na ekranie budżetu, żeby zacząć przydzielać pieniądze.",
+    fix: "Napraw",
+    fixTitle: "Skąd zabrać pieniądze?",
+    fixHint:
+      "Przydzielono o {{amount}} więcej, niż macie. Stuknij kategorię, z której zabrać — weźmie brakującą kwotę albo tyle, ile w niej jest.",
+    takeAmount: "Ile zabrać",
+    give: "Przydziel",
+    giveTitle: "Gdzie przydzielić?",
+    giveHint: "Do przydzielenia: {{amount}}. Stuknij kategorię, która ma dostać pieniądze.",
+    giveAmount: "Ile przydzielić",
+    took: "Zabrano {{amount}} z „{{name}}”",
+    gave: "Przydzielono {{amount}} do „{{name}}”",
+    noSources: "Żadna kategoria nie ma w tym miesiącu wolnych środków.",
   },
   more: {
     back: "Wróć do menu",
@@ -78,6 +90,7 @@ export const pl = {
     retry: "Spróbuj ponownie",
     comingSoon: "Wkrótce",
     you: "Ty",
+    done: "Gotowe",
   },
   auth: {
     loginTitle: "Zaloguj się",
@@ -263,6 +276,12 @@ export const pl = {
     reconcileAdjustment: "Różnica {{amount}} zostanie dodana jako korekta.",
     reconcileHint:
       "Najpierw oznacz jako rozliczone transakcje, które widać już na wyciągu. Po uzgodnieniu zostaną zablokowane.",
+    reconcileUncleared_one: "{{count}} nierozliczona transakcja",
+    reconcileUncleared_few: "{{count}} nierozliczone transakcje",
+    reconcileUncleared_many: "{{count}} nierozliczonych transakcji",
+    reconcileUncleared_other: "{{count}} nierozliczonych transakcji",
+    reconcileUnclearedHint:
+      "Zaznacz te, które widać już w banku — zostaną rozliczone razem z kontem. Bez tego wydatki policzyłyby się drugi raz w korekcie.",
     reconciled: "Konto uzgodnione",
     lastReconciled: "Uzgodnione {{date}}",
     neverReconciled: "Jeszcze nie uzgadniane",

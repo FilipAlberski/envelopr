@@ -48,6 +48,18 @@ export const en: Translations = {
     carried: "from earlier months {{amount}}",
     lastMonth: "last month: assigned {{assigned}}, spent {{spent}}",
     empty: "Add categories on the budget screen to start assigning money.",
+    fix: "Fix",
+    fixTitle: "Where should the money come from?",
+    fixHint:
+      "You assigned {{amount}} more than you have. Tap a category to take money back — it takes the missing amount or whatever the category has.",
+    takeAmount: "Amount to take",
+    give: "Assign",
+    giveTitle: "Where should it go?",
+    giveHint: "Ready to Assign: {{amount}}. Tap the category that should get the money.",
+    giveAmount: "Amount to assign",
+    took: "Took {{amount}} from “{{name}}”",
+    gave: "Assigned {{amount}} to “{{name}}”",
+    noSources: "No category has money available this month.",
   },
   more: {
     back: "Back to menu",
@@ -81,6 +93,7 @@ export const en: Translations = {
     retry: "Try again",
     comingSoon: "Coming soon",
     you: "You",
+    done: "Done",
   },
   auth: {
     loginTitle: "Sign in",
@@ -265,6 +278,12 @@ export const en: Translations = {
     reconcileAdjustment: "The difference of {{amount}} will be added as an adjustment.",
     reconcileHint:
       "First mark transactions that already show on your statement as cleared. Reconciling locks them.",
+    reconcileUncleared_one: "{{count}} uncleared transaction",
+    reconcileUncleared_few: "{{count}} uncleared transactions",
+    reconcileUncleared_many: "{{count}} uncleared transactions",
+    reconcileUncleared_other: "{{count}} uncleared transactions",
+    reconcileUnclearedHint:
+      "Tick the ones your bank already shows. They are cleared together with the account, so they are not counted again in the adjustment.",
     reconciled: "Account reconciled",
     lastReconciled: "Reconciled {{date}}",
     neverReconciled: "Never reconciled",

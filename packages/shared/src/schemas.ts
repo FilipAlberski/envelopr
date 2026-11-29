@@ -123,6 +123,11 @@ export const reconcileAccountSchema = z.object({
   balance: moneySchema,
   /** Date of the adjustment transaction, if one is needed. */
   date: isoDateSchema.optional(),
+  /**
+   * Uncleared transactions of this account that already show at the bank. They are marked
+   * cleared before the balances are compared, so they are not booked twice as an adjustment.
+   */
+  clearTransactionIds: z.array(idSchema).max(1000).optional(),
 });
 export type ReconcileAccountInput = z.infer<typeof reconcileAccountSchema>;
 
@@ -195,6 +200,7 @@ export const transactionListQuerySchema = z.object({
   from: isoDateSchema.optional(),
   to: isoDateSchema.optional(),
   q: z.string().trim().max(100).optional(),
+  cleared: clearedStatusSchema.optional(),
   limit: z.coerce.number().int().min(1).max(500).default(100),
   offset: z.coerce.number().int().min(0).default(0),
 });

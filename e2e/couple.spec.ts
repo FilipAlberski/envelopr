@@ -277,8 +277,15 @@ test("a couple sets up a shared budget with equal permissions", async ({ page, b
   await page.screenshot({ path: `${shots}/14-register.png`, fullPage: true });
 
   // 11. Reconcile mBank against the bank's cleared balance (only the opening balance is cleared).
+  // Uncleared transactions are listed and ticked by default; none of them is at the bank yet.
   await sidebar.getByRole("link", { name: /mBank wspólne/ }).click();
   await page.getByRole("button", { name: "Uzgodnij" }).click();
+  const reconcile = page.getByRole("dialog");
+  await expect(reconcile.getByText(/nierozliczon/).first()).toBeVisible();
+  const ticked = reconcile.getByRole("checkbox", { checked: true });
+  await expect(ticked.first()).toBeVisible();
+  await page.screenshot({ path: `${shots}/15b-reconcile.png`, animations: "disabled" });
+  while ((await ticked.count()) > 0) await ticked.first().click();
   await page.getByRole("button", { name: "Nie, podam saldo" }).click();
   await page.getByLabel("Saldo rozliczone w banku").fill("499000");
   await expect(page.getByText("Różnica -10,00")).toBeVisible();
@@ -574,6 +581,23 @@ test("a couple sets up a shared budget with equal permissions", async ({ page, b
   await cover.getByRole("button", { name: "Pokryj" }).click();
   await expect(decemberCleaning).toHaveValue("-30,00");
   await expect(decemberFood).toHaveValue("-10,00");
+  // Assigning more than you have is fixed by tapping the category to take the money from.
+  await decemberCleaning.fill("999999");
+  await decemberCleaning.press("Enter");
+  await expect(page.getByText("Przydzielono więcej, niż macie").first()).toBeAttached();
+  await ola.goto(budgetUrl);
+  await expect(ola.getByRole("button", { name: "Napraw" })).toBeVisible();
+  await ola.screenshot({ path: `${shots}/30c-mobile-fix-strip.png`, animations: "disabled" });
+  await page.getByRole("button", { name: "Napraw" }).click();
+  const fix = page.getByRole("dialog", { name: "Skąd zabrać pieniądze?" });
+  await expect(fix.getByRole("button", { name: /^Chemia/ })).toBeVisible();
+  await page.screenshot({ path: `${shots}/30b-fix-ready-to-assign.png`, animations: "disabled" });
+  await fix.getByRole("button", { name: /^Chemia/ }).click();
+  await expect(fix).toBeHidden();
+  await expect(page.getByText("Każda złotówka ma zadanie")).toBeVisible();
+  await decemberCleaning.fill("-3000");
+  await decemberCleaning.press("Enter");
+  await expect(decemberCleaning).toHaveValue("-30,00");
   await ola.goto(`${budgetUrl}/assign`);
   await expect(ola.getByRole("heading", { name: "Budżetuj" })).toBeVisible();
   await ola.screenshot({ path: `${shots}/31-mobile-assign.png`, fullPage: true });

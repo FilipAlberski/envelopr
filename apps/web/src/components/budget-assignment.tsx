@@ -1,6 +1,7 @@
 import type { BudgetMonthDto, CategoryDto, UpdateAssignmentsInput } from "@envelopr/shared";
 import { type FormEvent, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { toast } from "sonner";
 import { Money } from "@/components/money";
 import { formatAmountInput, MoneyInput, parseAmountInput } from "@/components/money-input";
 import { ResponsiveModal } from "@/components/responsive-modal";
@@ -29,7 +30,7 @@ export function AssignedInput({
   category: CategoryDto;
   value: CategoryMonth;
   currency: string;
-  save: (changes: UpdateAssignmentsInput) => Promise<void>;
+  save: (changes: UpdateAssignmentsInput) => Promise<unknown>;
   className?: string;
 }) {
   const { t } = useTranslation();
@@ -93,6 +94,8 @@ export function AssignedInput({
   );
 }
 
+const TO_READY_TO_ASSIGN = "ready-to-assign";
+
 export function MoveMoneyDialog({
   budgetId,
   source,
@@ -107,36 +110,49 @@ export function MoveMoneyDialog({
   categories: CategoryDto[];
   month: BudgetMonthDto;
   currency: string;
-  save: (changes: UpdateAssignmentsInput) => Promise<void>;
+  save: (changes: UpdateAssignmentsInput) => Promise<unknown>;
   onClose: () => void;
 }) {
   const { t } = useTranslation();
   const [snapshot] = useState(month);
   const [destination, setDestination] = useState("");
-  const [amount, setAmount] = useState("");
+  const [amount, setAmount] = useState(() =>
+    formatAmountInput(
+      Math.max(0, month.categories[source.id]?.available ?? 0),
+      currency,
+      currentLocale(),
+    ),
+  );
   const [pending, setPending] = useState(false);
   const from = snapshot.categories[source.id];
-  const to = snapshot.categories[destination];
+  const toReady = destination === TO_READY_TO_ASSIGN;
+  const to = toReady ? null : snapshot.categories[destination];
   const minor = parseAmountInput(amount, currency);
   const valid =
     Number.isSafeInteger(minor) &&
     minor !== null &&
     minor > 0 &&
     from &&
-    to &&
+    (toReady || to) &&
     minor <= from.available &&
     Number.isSafeInteger(from.assigned - minor) &&
-    Number.isSafeInteger(to.assigned + minor);
+    (!to || Number.isSafeInteger(to.assigned + minor));
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (!valid || pending) return;
     setPending(true);
     try {
-      await save([
-        { categoryId: source.id, assigned: from.assigned - minor, version: from.version },
-        { categoryId: destination, assigned: to.assigned + minor, version: to.version },
-      ]);
+      const lower = {
+        categoryId: source.id,
+        assigned: from.assigned - minor,
+        version: from.version,
+      };
+      await save(
+        to
+          ? [lower, { categoryId: destination, assigned: to.assigned + minor, version: to.version }]
+          : [lower],
+      );
       onClose();
     } finally {
       setPending(false);
@@ -160,6 +176,7 @@ export function MoveMoneyDialog({
               <SelectValue placeholder={t("categories.chooseCategory")} />
             </SelectTrigger>
             <SelectContent>
+              <SelectItem value={TO_READY_TO_ASSIGN}>{t("ledger.readyToAssign")}</SelectItem>
               {categories
                 .filter((category) => category.id !== source.id)
                 .map((category) => (
@@ -211,7 +228,7 @@ export function CoverOverspendingDialog({
   categories: CategoryDto[];
   month: BudgetMonthDto;
   currency: string;
-  save: (changes: UpdateAssignmentsInput) => Promise<void>;
+  save: (changes: UpdateAssignmentsInput) => Promise<unknown>;
   onClose: () => void;
 }) {
   const { t } = useTranslation();
@@ -305,6 +322,142 @@ export function CoverOverspendingDialog({
           </Button>
         </div>
       </form>
+    </ResponsiveModal>
+  );
+}
+
+/**
+ * Fixes Ready to Assign in a couple of taps (like YNAB's "Fix this" / "Assign" on the RTA
+ * banner). Below zero: tap the categories to take money back from. Above zero: tap the
+ * category that should get the money. Each tap moves the amount from the field (capped by
+ * what is there), then the field follows the new Ready to Assign.
+ */
+export function ReadyToAssignDialog({
+  budgetId,
+  categories,
+  month,
+  currency,
+  save,
+  onClose,
+}: {
+  budgetId: string;
+  categories: CategoryDto[];
+  /** Live month data: it refreshes after every move. */
+  month: BudgetMonthDto;
+  currency: string;
+  save: (changes: UpdateAssignmentsInput) => Promise<boolean>;
+  onClose: () => void;
+}) {
+  const { t } = useTranslation();
+  const format = useMoney(budgetId);
+  const ready = month.readyToAssign;
+  const [taking] = useState(ready < 0);
+  const [text, setText] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
+  const left = taking ? Math.max(0, -ready) : Math.max(0, ready);
+  const amountText = text ?? formatAmountInput(left, currency, currentLocale());
+  const minor = parseAmountInput(amountText, currency);
+  const amount = minor !== null && Number.isSafeInteger(minor) && minor > 0 ? minor : null;
+
+  const rows = categories
+    .map((category) => ({ category, value: month.categories[category.id] }))
+    .filter(
+      (row): row is { category: CategoryDto; value: CategoryMonth } =>
+        row.value !== undefined && (!taking || row.value.available > 0),
+    )
+    .sort((a, b) =>
+      taking
+        ? b.value.available - a.value.available
+        : Number(b.value.available < 0) - Number(a.value.available < 0),
+    );
+
+  async function move(category: CategoryDto, value: CategoryMonth) {
+    if (amount === null || pending) return;
+    const moved = taking ? Math.min(amount, value.available) : amount;
+    if (moved <= 0) return;
+    const assigned = value.assigned + (taking ? -moved : moved);
+    setPending(true);
+    try {
+      const done = await save([{ categoryId: category.id, assigned, version: value.version }]);
+      if (!done) return;
+      setText(null);
+      toast.success(
+        t(taking ? "assign.took" : "assign.gave", { amount: format(moved), name: category.name }),
+      );
+      if (moved >= left) onClose();
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <ResponsiveModal
+      open
+      onOpenChange={(open) => !open && onClose()}
+      title={t(taking ? "assign.fixTitle" : "assign.giveTitle")}
+    >
+      <div className="grid gap-4 pb-2">
+        <p className="text-sm text-muted-foreground">
+          {t(taking ? "assign.fixHint" : "assign.giveHint", { amount: format(left) })}
+        </p>
+        <div className="grid gap-1.5">
+          <Label htmlFor="rta-amount">
+            {t(taking ? "assign.takeAmount" : "assign.giveAmount")}
+          </Label>
+          <MoneyInput
+            id="rta-amount"
+            value={amountText}
+            aria-invalid={amount === null}
+            onChange={(event) => setText(event.target.value)}
+          />
+        </div>
+        {rows.length === 0 ? (
+          <p className="text-sm text-muted-foreground">{t("assign.noSources")}</p>
+        ) : (
+          <ul className="max-h-[50vh] divide-y overflow-y-auto rounded-lg border">
+            {rows.map(({ category, value }) => {
+              const moved =
+                amount === null ? 0 : taking ? Math.min(amount, value.available) : amount;
+              return (
+                <li key={category.id}>
+                  <button
+                    type="button"
+                    className="flex w-full items-center gap-3 px-3 py-2.5 text-left text-sm transition-colors hover:bg-muted/60 disabled:opacity-50"
+                    disabled={pending || moved <= 0}
+                    onClick={() => void move(category, value)}
+                  >
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate font-medium">{category.name}</span>
+                      <span className="block text-xs text-muted-foreground">
+                        {t("categories.available")}{" "}
+                        <Money budgetId={budgetId} value={value.available} />
+                      </span>
+                    </span>
+                    {moved > 0 && (
+                      <span
+                        className={cn(
+                          "shrink-0 rounded-full px-2.5 py-0.5 text-xs font-semibold tabular-nums",
+                          taking
+                            ? "bg-destructive/10 text-destructive"
+                            : "bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300",
+                        )}
+                      >
+                        {taking ? "−" : "+"}
+                        {format(moved)}
+                      </span>
+                    )}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        <div className="flex justify-end">
+          <Button type="button" variant="ghost" onClick={onClose}>
+            {t("common.done")}
+          </Button>
+        </div>
+      </div>
     </ResponsiveModal>
   );
 }

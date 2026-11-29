@@ -352,6 +352,40 @@ describe("transactions", () => {
     expect(result.account.lastReconciledAt).toBeTruthy();
     expect((await ok<TransactionDto>("GET", `/transactions/${a.id}`)).cleared).toBe("reconciled");
   });
+
+  it("clears ticked transactions before reconciling so they are not booked twice", async () => {
+    const account = await createAccount({ name: "Konto", startingBalance: 1_000_00 });
+    const atBank = await addTx({ accountId: account.id, amount: -100_00 });
+    const pending = await addTx({ accountId: account.id, amount: -50_00 });
+
+    const uncleared = await ok<{ items: TransactionDto[] }>(
+      "GET",
+      `/transactions?accountId=${account.id}&cleared=uncleared`,
+    );
+    expect(uncleared.items.map((tx) => tx.id).sort()).toEqual([atBank.id, pending.id].sort());
+
+    const result = await ok<{ account: AccountDto; adjustment: number }>(
+      "POST",
+      `/accounts/${account.id}/reconcile`,
+      { balance: 900_00, clearTransactionIds: [atBank.id] },
+    );
+    expect(result.adjustment).toBe(0);
+    expect(result.account).toMatchObject({ clearedBalance: 900_00, balance: 850_00 });
+    expect((await ok<TransactionDto>("GET", `/transactions/${atBank.id}`)).cleared).toBe(
+      "reconciled",
+    );
+    expect((await ok<TransactionDto>("GET", `/transactions/${pending.id}`)).cleared).toBe(
+      "uncleared",
+    );
+
+    const other = await createAccount({ name: "Inne", startingBalance: 0 });
+    const foreign = await addTx({ accountId: other.id, amount: -1_00 });
+    const res = await call("POST", `/accounts/${account.id}/reconcile`, {
+      balance: 900_00,
+      clearTransactionIds: [foreign.id],
+    });
+    expect(res.status).toBe(400);
+  });
 });
 
 describe("permissions", () => {
