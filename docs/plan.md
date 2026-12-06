@@ -88,6 +88,47 @@ model is ready for CSV import and, later, bank sync.
         app files precached by the service worker, and an outbox for new transactions with
         client-generated ids (the API replays duplicates). Other edits stay online-only.
   - [ ] Auto-categorisation rules (deferred).
+- [ ] **8 – AI assistant**
+  - [x] MVP: provider connected by the instance admin (Claude via the Anthropic SDK, or any
+        OpenAI-compatible Chat Completions API such as OpenCode Go, OpenRouter, Ollama), opt-in
+        per budget by an owner, chat page with read tools and proposals applied with one click
+        (+ undo).
+  - [x] Receipt photos → transaction: a separate photo model (default Claude Haiku) transcribes
+        the receipt, the chat model proposes the expense (split by category when mixed).
+  - [x] Budget plans: new groups/categories, rename/move/hide, monthly goals and assignments
+        in several months in one card (`propose_budget_changes`), applied in one transaction
+        and undone on the server (`POST /assistant/undo`).
+  - [ ] Categorising CSV imports, duplicate payees.
+  - [ ] Monthly summary and reminders (proactive), MCP server for external clients.
+
+### AI assistant (phase 8)
+
+- **Settings** live in `instance_settings` (key `assistant`). The API key is encrypted with
+  AES-256-GCM using a key derived from `AUTH_SECRET`; changing `AUTH_SECRET` means entering the
+  key again. The key is never returned to the browser (only its last 4 characters).
+- **Privacy**: a budget's data is sent to the provider only when an owner turned on
+  `budgets.assistant_enabled`. The chat page says which provider and model receive the data.
+- **The model never writes.** Tools call the budget's own API as the asking user (`app.inject`
+  with their cookie), so guards, scoping and validation are the normal ones; viewers get no
+  proposal tools. `propose_*` tools validate and return a proposal card; the person applies
+  it via `POST /assistant/apply` (one DB transaction, audit entries with `via: "assistant"`),
+  and undo deletes the transactions / restores the assignments.
+- **Budget plans** never delete anything (hiding instead). Apply returns an undo description
+  (previous names/groups/goals/assignments, ids it created); undo restores them and removes
+  the created categories/groups only while nothing uses them (else 409, nothing changed).
+  The tool estimates Ready to Assign after the plan per month (later months' assignments
+  count against earlier months, as in the budget engine) and warns the model when negative.
+- **Amounts**: tools exchange decimal strings ("-87.40"), parsed with `parseMoney`; the model
+  never handles minor units. Totals come from the reports tool, not from the model adding up.
+- **Receipt photos**: the browser downscales the photo to a ≤ 2000 px JPEG (drops EXIF) and
+  sends it with the question; it is never stored (not on the server, not in sessionStorage).
+  The photo model (`vision` in the settings; default `claude-haiku-5-5`, or a vision model on
+  OpenCode Go such as Kimi K3) returns strict JSON (structured outputs on Claude); its
+  transcription is appended to the question as data and kept in the chat history, so
+  follow-ups don't resend the photo. Without its own key the photo model borrows the chat key,
+  but only for the same provider and address — a key is never sent to another service.
+- Guards against runaway cost: 10 model turns per question, 60 questions per person per hour.
+- Claude Pro/Max subscriptions can't be used by third-party apps; an API key is required.
 
 ## UX / UI principles
 

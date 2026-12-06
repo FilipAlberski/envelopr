@@ -2,6 +2,7 @@ import type { BudgetRole } from "@envelopr/shared";
 import type { Auth, SessionUser } from "./auth/auth.ts";
 import type { Config } from "./config.ts";
 import type { Db } from "./db/index.ts";
+import type { ImageReader, ModelSessionFactory } from "./services/assistant/providers.ts";
 
 export interface AppDeps {
   config: Config;
@@ -9,6 +10,10 @@ export interface AppDeps {
   auth: Auth;
   /** Today's date ("YYYY-MM-DD") in the server's calendar; injectable for tests. */
   today?: () => string;
+  /** Talks to the AI provider; replaced by a scripted model in tests. */
+  assistantModel?: ModelSessionFactory;
+  /** Reads photos (receipts); replaced in tests. */
+  assistantImageReader?: ImageReader;
 }
 
 export interface BudgetContext {

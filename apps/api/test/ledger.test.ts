@@ -565,7 +565,12 @@ describe("monthly budget", () => {
   it("rolls balances forward, moves money atomically and rejects stale writes", async () => {
     const food = await createCategory("Codzienne", "Jedzenie");
     const bills = await createCategory("Rachunki", "Prąd");
-    const account = await createAccount({ name: "Konto", startingBalance: 10000 });
+    // A fixed date: by default the starting balance is booked today, which may be after November.
+    const account = await createAccount({
+      name: "Konto",
+      startingBalance: 10000,
+      startingDate: "2026-11-01",
+    });
     const path = "/months/2026-11";
     const start = await ok<BudgetMonthDto>("GET", path);
     expect(start.categories[food]).toEqual({

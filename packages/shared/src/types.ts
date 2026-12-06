@@ -16,6 +16,8 @@ export interface BudgetDto {
   currency: string;
   role: BudgetRole;
   memberCount: number;
+  /** The owner allowed the AI assistant to read this budget. */
+  assistantEnabled: boolean;
   createdAt: string;
 }
 

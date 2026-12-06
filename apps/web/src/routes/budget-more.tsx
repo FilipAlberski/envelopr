@@ -1,6 +1,6 @@
 import type { UserDto } from "@envelopr/shared";
 import { budgetPermissions } from "@envelopr/shared";
-import { useSuspenseQuery } from "@tanstack/react-query";
+import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { Link, type LinkProps } from "@tanstack/react-router";
 import {
   ArrowLeftRight,
@@ -14,6 +14,7 @@ import {
   Repeat,
   Settings2,
   Shield,
+  Sparkles,
   UserCog,
   Users,
 } from "lucide-react";
@@ -24,7 +25,7 @@ import { MobileBar } from "@/components/mobile-bar";
 import { useLogout } from "@/components/user-menu";
 import { currentLocale } from "@/i18n";
 import { buildTime, checkForUpdate } from "@/lib/app-update";
-import { budgetQuery, meQuery } from "@/lib/queries";
+import { assistantStatusQuery, budgetQuery, meQuery } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 
 const row =
@@ -117,6 +118,7 @@ export function BudgetMorePage({ budgetId }: { budgetId: string }) {
   const { data: budget } = useSuspenseQuery(budgetQuery(budgetId));
   const { data: me } = useSuspenseQuery(meQuery);
   const logout = useLogout();
+  const { data: assistant } = useQuery(assistantStatusQuery(budgetId));
   const perms = budgetPermissions(budget.role);
   const params = { budgetId };
   const section = (name: string) =>
@@ -129,6 +131,14 @@ export function BudgetMorePage({ budgetId }: { budgetId: string }) {
         {t("nav.more")}
       </h1>
       <Section title={budget.name}>
+        {assistant?.configured && (
+          <Item
+            icon={Sparkles}
+            label={t("nav.assistant")}
+            hint={t("assistant.subtitle")}
+            link={{ to: "/budgets/$budgetId/assistant", params }}
+          />
+        )}
         <Item
           icon={ChartPie}
           label={t("nav.reports")}

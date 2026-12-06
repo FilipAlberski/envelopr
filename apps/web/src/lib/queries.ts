@@ -1,6 +1,11 @@
 import type {
   AccountDto,
   AddMemberInput,
+  AssistantApplyResultDto,
+  AssistantConfigDto,
+  AssistantConfigInput,
+  AssistantProposal,
+  AssistantStatusDto,
   BudgetAuditEntryDto,
   BudgetDto,
   BudgetMemberDto,
@@ -58,6 +63,8 @@ export const queryKeys = {
     month ? (["budgets", id, "activity", month] as const) : (["budgets", id, "activity"] as const),
   adminUsers: ["admin", "users"] as const,
   adminInvites: ["admin", "invites"] as const,
+  adminAssistant: ["admin", "assistant"] as const,
+  assistant: (id: string) => ["budgets", id, "assistant"] as const,
   invite: (token: string) => ["invite", token] as const,
 };
 
@@ -522,3 +529,90 @@ export const useCategoryMutations = (budgetId: string) => {
 
 export const inviteLink = (token: string) =>
   `${window.location.origin}/register?invite=${encodeURIComponent(token)}`;
+
+// --- AI assistant -----------------------------------------------------------
+
+export const adminAssistantQuery = queryOptions({
+  queryKey: queryKeys.adminAssistant,
+  queryFn: () => api<AssistantConfigDto>("/api/admin/assistant"),
+});
+
+export function useSaveAssistantConfig() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: AssistantConfigInput) =>
+      api<AssistantConfigDto>("/api/admin/assistant", { method: "PUT", body: input }),
+    onSuccess: (config) => {
+      qc.setQueryData(queryKeys.adminAssistant, config);
+      // Every budget's status depends on the instance settings.
+      void qc.invalidateQueries({
+        predicate: (query) => query.queryKey[0] === "budgets" && query.queryKey[2] === "assistant",
+      });
+    },
+  });
+}
+
+export function useRemoveAssistantConfig() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => api<void>("/api/admin/assistant", { method: "DELETE" }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: queryKeys.adminAssistant }),
+  });
+}
+
+export function useTestAssistant() {
+  return useMutation({
+    mutationFn: () =>
+      api<{
+        ok: boolean;
+        reply: string;
+        photos: { ok: boolean; message: string } | null;
+      }>("/api/admin/assistant/test", {
+        method: "POST",
+        timeout: 150_000,
+      }),
+  });
+}
+
+export const assistantStatusQuery = (budgetId: string) =>
+  queryOptions({
+    queryKey: queryKeys.assistant(budgetId),
+    queryFn: () => api<AssistantStatusDto>(`/api/budgets/${budgetId}/assistant`),
+    staleTime: 60_000,
+  });
+
+export function useBudgetAssistantToggle(budgetId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (assistantEnabled: boolean) =>
+      api<BudgetDto>(`/api/budgets/${budgetId}`, { method: "PATCH", body: { assistantEnabled } }),
+    onSuccess: (budget) => {
+      qc.setQueryData(queryKeys.budget(budgetId), budget);
+      void qc.invalidateQueries({ queryKey: queryKeys.assistant(budgetId) });
+      void qc.invalidateQueries({ queryKey: auditKey(budgetId) });
+    },
+  });
+}
+
+/** Applies a proposal from the assistant (transactions or assignments). */
+export function useApplyProposal(budgetId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (proposal: AssistantProposal) =>
+      api<AssistantApplyResultDto>(`/api/budgets/${budgetId}/assistant/apply`, {
+        method: "POST",
+        body: proposal,
+      }),
+    onSuccess: (_result, proposal) =>
+      Promise.all([
+        invalidateLedger(qc, budgetId),
+        proposal.kind === "budget" &&
+          qc.invalidateQueries({ queryKey: queryKeys.categories(budgetId) }),
+      ]),
+    onError: (error) => {
+      if (error instanceof ApiError && error.code === "assignment_conflict") {
+        return qc.invalidateQueries({ queryKey: budgetMonthsKey(budgetId) });
+      }
+    },
+  });
+}

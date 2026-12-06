@@ -46,6 +46,7 @@ export async function budgetRoutes(app: FastifyInstance, deps: AppDeps & { guard
         name: budgets.name,
         currency: budgets.currency,
         role: budgetMembers.role,
+        assistantEnabled: budgets.assistantEnabled,
         createdAt: budgets.createdAt,
         memberCount: sql<number>`(${memberCount})::int`,
       })
@@ -69,6 +70,7 @@ export async function budgetRoutes(app: FastifyInstance, deps: AppDeps & { guard
         name: budgets.name,
         currency: budgets.currency,
         role: budgetMembers.role,
+        assistantEnabled: budgets.assistantEnabled,
         createdAt: budgets.createdAt,
         memberCount: sql<number>`(${memberCount})::int`,
       })
@@ -116,16 +118,32 @@ export async function budgetRoutes(app: FastifyInstance, deps: AppDeps & { guard
     const budget = request.budget!;
     // biome-ignore lint/style/noNonNullAssertion: guaranteed by guard
     const userId = request.user!.id;
-    if (input.name !== undefined) {
+    if (input.name !== undefined || input.assistantEnabled !== undefined) {
       await db.transaction(async (tx) => {
-        await tx.update(budgets).set({ name: input.name }).where(eq(budgets.id, budget.id));
+        const [before] = await tx
+          .select({ name: budgets.name, assistantEnabled: budgets.assistantEnabled })
+          .from(budgets)
+          .where(eq(budgets.id, budget.id))
+          .for("update");
+        const changes = {
+          ...(input.name !== undefined ? { name: input.name } : {}),
+          ...(input.assistantEnabled !== undefined
+            ? { assistantEnabled: input.assistantEnabled }
+            : {}),
+        };
+        await tx.update(budgets).set(changes).where(eq(budgets.id, budget.id));
         await audit(tx, {
           budgetId: budget.id,
           userId,
           action: "budget.update",
           entityType: "budget",
           entityId: budget.id,
-          data: { from: { name: budget.name }, to: { name: input.name } },
+          data: {
+            from: Object.fromEntries(
+              Object.keys(changes).map((key) => [key, before?.[key as keyof typeof changes]]),
+            ),
+            to: changes,
+          },
         });
       });
     }

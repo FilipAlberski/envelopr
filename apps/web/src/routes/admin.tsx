@@ -5,6 +5,7 @@ import { Copy, KeyRound, Link2, Trash2 } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
+import { AssistantAdminCard } from "@/components/assistant-settings";
 import { FormField } from "@/components/form-field";
 import { PageHeader } from "@/components/page-header";
 import { ResponsiveModal } from "@/components/responsive-modal";
@@ -309,6 +310,7 @@ export function AdminPage() {
       <div className="grid gap-6">
         <InvitesCard />
         <UsersCard />
+        <AssistantAdminCard />
       </div>
     </>
   );

@@ -20,8 +20,10 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError } from "@/lib/api";
 import {
   accountsQuery,
+  adminAssistantQuery,
   adminInvitesQuery,
   adminUsersQuery,
+  assistantStatusQuery,
   budgetQuery,
   budgetsQuery,
   categoriesQuery,
@@ -334,6 +336,21 @@ const budgetSettingsSectionRoute = createRoute({
   });
 });
 
+const assistantRoute = createRoute({
+  getParentRoute: () => budgetRoute,
+  path: "/assistant",
+  loader: ({ context, params }) =>
+    context.queryClient.ensureQueryData(assistantStatusQuery(params.budgetId)),
+}).lazy(async () => {
+  const { AssistantPage } = await import("@/routes/assistant");
+  return createLazyRoute("/app/budgets/$budgetId/assistant")({
+    component: function AssistantRoute() {
+      const { budgetId } = assistantRoute.useParams();
+      return <AssistantPage key={budgetId} budgetId={budgetId} />;
+    },
+  });
+});
+
 const moreRoute = createRoute({
   getParentRoute: () => budgetRoute,
   path: "/more",
@@ -364,6 +381,7 @@ const adminRoute = createRoute({
     Promise.all([
       context.queryClient.ensureQueryData(adminUsersQuery),
       context.queryClient.ensureQueryData(adminInvitesQuery),
+      context.queryClient.ensureQueryData(adminAssistantQuery),
     ]),
   component: lazyRouteComponent(() => import("@/routes/admin"), "AdminPage"),
   pendingComponent: PagePending,
@@ -386,6 +404,7 @@ const routeTree = rootRoute.addChildren([
       budgetSettingsSectionRoute,
       moreRoute,
       reportsRoute,
+      assistantRoute,
     ]),
     settingsRoute,
     adminRoute,

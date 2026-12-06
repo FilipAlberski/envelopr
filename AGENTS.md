@@ -20,10 +20,14 @@ pnpm lint         # Biome (format + lint). `pnpm exec biome check --write .` fix
 pnpm typecheck    # all packages
 pnpm test         # Vitest: shared unit tests + API integration tests (in-memory PGlite)
 pnpm e2e          # builds web, starts the prod server on :3100, runs Playwright (e2e/)
+pnpm verify       # all of the above in order — run before deploying
 pnpm --filter @envelopr/api db:generate --name <name>   # Drizzle migration after schema changes
 ```
 
-Definition of done for a change: `pnpm lint`, `pnpm typecheck`, `pnpm test` and `pnpm e2e` pass.
+Definition of done for a change: `pnpm verify` passes (lint, typecheck, test, e2e).
+Money logic changes must keep `apps/api/test/invariants.test.ts` green: it replays seeded random
+operation sequences and checks the envelope equation after every step (rerun one with
+`LEDGER_SEED=<n>`); add new operations there when adding ledger features.
 UI changes: look at the screenshots in `e2e/.results/screenshots/` (desktop + iPhone).
 
 ## Layout
@@ -34,6 +38,9 @@ UI changes: look at the screenshots in `e2e/.results/screenshots/` (desktop + iP
   - `src/db/schema.ts`, migrations in `drizzle/` (generated; custom SQL may be appended,
     see `0001_*` backfill).
   - `src/routes/*` — one plugin per area; `src/services/ledger.ts` — transaction/transfer/split logic.
+  - `src/services/assistant/` — AI assistant: providers (Claude SDK / OpenAI-compatible), tools
+    (read via the budget API as the user, `propose_*` never write), agent loop. Tests use a
+    scripted model (`assistantModel` in `AppDeps`); e2e uses a mock in `e2e/assistant-mock.ts`.
   - `src/guards.ts` — `requireUser`, `requireInstanceAdmin`, `requireBudgetRole(min)`.
   - `test/` — integration tests via `app.inject` (`test/helpers.ts`).
 - `apps/web` — React 19 + Vite + TanStack Router (code-based, `src/router.tsx`) + TanStack Query

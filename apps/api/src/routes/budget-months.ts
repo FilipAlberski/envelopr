@@ -101,7 +101,7 @@ type AssignmentChange = { categoryId: string; assigned: number; version: string 
  * Locks the categories (stable order, also when no assignment exists yet) and checks that
  * every change was based on the current version. Returns the current assignments.
  */
-async function lockAssignments(
+export async function lockAssignments(
   tx: DbOrTx,
   budgetId: string,
   period: string,
@@ -135,7 +135,7 @@ async function lockAssignments(
   return byId;
 }
 
-async function writeAssignments(tx: DbOrTx, period: string, changes: AssignmentChange[]) {
+export async function writeAssignments(tx: DbOrTx, period: string, changes: AssignmentChange[]) {
   for (const { categoryId, assigned } of changes) {
     const version = randomUUID();
     await tx

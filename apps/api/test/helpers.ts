@@ -4,11 +4,15 @@ import { buildApp } from "../src/app.ts";
 import { createAuth } from "../src/auth/auth.ts";
 import { loadConfig } from "../src/config.ts";
 import { createDatabase } from "../src/db/index.ts";
+import type { ImageReader, ModelSessionFactory } from "../src/services/assistant/providers.ts";
 
 export const PASSWORD = "correct horse battery";
 const APP_URL = "http://localhost:3000";
 
-export async function createTestApp(env: Record<string, string> = {}) {
+export async function createTestApp(
+  env: Record<string, string> = {},
+  options: { assistantModel?: ModelSessionFactory; assistantImageReader?: ImageReader } = {},
+) {
   const config = loadConfig({
     NODE_ENV: "test",
     APP_URL,
@@ -20,7 +24,14 @@ export async function createTestApp(env: Record<string, string> = {}) {
   const auth = createAuth(database.db, config);
   const clock: { today: string } = { today: todayIso() };
   const app = await buildApp(
-    { config, db: database.db, auth, today: () => clock.today },
+    {
+      config,
+      db: database.db,
+      auth,
+      today: () => clock.today,
+      assistantModel: options.assistantModel,
+      assistantImageReader: options.assistantImageReader,
+    },
     { logger: false },
   );
 

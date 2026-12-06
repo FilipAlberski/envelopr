@@ -11,6 +11,7 @@ import { ChevronLeft, LogOut, Trash2, UserPlus } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
+import { AssistantBudgetCard } from "@/components/assistant-settings";
 import { BudgetAudit } from "@/components/budget-audit";
 import { BudgetData } from "@/components/budget-data";
 import { MobileBar } from "@/components/mobile-bar";
@@ -399,6 +400,13 @@ export function BudgetSettingsPage({
             budgetId={budgetId}
             name={budget.name}
             canEdit={perms.canManageMembers}
+          />
+        )}
+        {show("general") && (
+          <AssistantBudgetCard
+            budgetId={budgetId}
+            enabled={budget.assistantEnabled}
+            canChange={perms.canManageMembers}
           />
         )}
         {show("members") && (

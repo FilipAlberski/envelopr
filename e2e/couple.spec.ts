@@ -1,5 +1,6 @@
 import { createHmac } from "node:crypto";
 import { devices, expect, type Page, test } from "@playwright/test";
+import { startAssistantMock } from "./assistant-mock";
 
 const PASSWORD = "correct horse battery";
 const shots = "e2e/.results/screenshots";
@@ -565,7 +566,7 @@ test("a couple sets up a shared budget with equal permissions", async ({ page, b
   await expect(page.getByText(/^Przydzielono /)).toBeVisible();
   await expect(decemberFood).not.toHaveValue("0,00");
   await page.screenshot({ path: `${shots}/29-assign.png`, animations: "disabled", fullPage: true });
-  await page.getByRole("button", { name: "Cofnij" }).click();
+  await page.getByRole("button", { name: "Cofnij" }).first().click();
   await expect(page.getByText("Cofnięto przydział")).toBeVisible();
   await expect(decemberFood).toHaveValue("0,00");
   // Overspending is covered from another category, like in YNAB.
@@ -643,6 +644,85 @@ test("a couple sets up a shared budget with equal permissions", async ({ page, b
   await expect(ola.getByRole("button", { name: /Piekarnia offline.*-7,50/ })).toBeVisible();
   await page.goto(`${budgetUrl}/transactions`);
   await expect(page.getByRole("cell", { name: "Piekarnia offline" })).toHaveCount(1);
+
+  // 9. AI assistant: the admin connects an OpenAI-compatible provider (a local mock in the
+  // OpenCode Go format), the owner allows it for the budget, and a proposed expense is applied.
+  const mock = await startAssistantMock(3199);
+  try {
+    await page.goto("/admin");
+    await page.getByLabel("Asystent włączony").check();
+    await page.getByLabel("Dostawca", { exact: true }).selectOption("openai");
+    await page.getByLabel("Adres API", { exact: true }).fill("http://127.0.0.1:3199/v1");
+    await page.getByLabel("Model", { exact: true }).fill("mock-model");
+    await page.getByLabel("Klucz API", { exact: true }).fill("sk-e2e-key-0042");
+    // Photos through the same service (like Kimi K3 on OpenCode Go): it borrows the chat key.
+    await page.getByLabel("Dostawca modelu zdjęć").selectOption("openai");
+    await page.getByLabel("Adres API modelu zdjęć").fill("http://127.0.0.1:3199/v1");
+    await page.getByLabel("Model zdjęć").fill("mock-vision");
+    await page.getByRole("button", { name: "Zapisz", exact: true }).click();
+    await expect(page.getByText("Zapisany klucz kończy się na …0042")).toBeVisible();
+    await page.getByRole("button", { name: "Testuj połączenie" }).click();
+    await expect(page.getByText("Działa! Model odpowiedział: OK", { exact: true })).toBeVisible();
+    await expect(page.getByText("Odczyt zdjęć działa! Model odpowiedział: OK")).toBeVisible();
+    await page.screenshot({ path: `${shots}/33-admin-assistant.png`, fullPage: true });
+
+    await page.goto(budgetUrl);
+    await page.getByRole("link", { name: "Asystent" }).click();
+    await expect(page.getByText("Asystent AI jest wyłączony")).toBeVisible();
+    await page.getByRole("link", { name: "Otwórz ustawienia budżetu" }).click();
+    await page.getByLabel("Pozwól asystentowi AI czytać ten budżet").check();
+    await expect(page.getByText("Asystent włączony dla tego budżetu")).toBeVisible();
+
+    await page.goto(`${budgetUrl}/assistant`);
+    await page.getByLabel("Asystent").fill("kino 30 zł");
+    await page.keyboard.press("Enter");
+    await expect(page.getByText("Bilety do kina")).toBeVisible();
+    await expect(page.getByText("Proponuję dodać wydatek 30 zł")).toBeVisible();
+    await page.screenshot({ path: `${shots}/34-assistant-proposal.png` });
+    await page.getByRole("button", { name: "Zastosuj" }).click();
+    await expect(page.getByText("Zastosowano propozycję asystenta")).toBeVisible();
+    await expect(page.getByText("Zastosowano", { exact: true })).toBeVisible();
+
+    // A receipt photo: read by the photo model, then proposed by the chat model.
+    await page.getByTestId("assistant-photo-input").setInputFiles({
+      name: "paragon.png",
+      mimeType: "image/png",
+      buffer: Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+        "base64",
+      ),
+    });
+    await expect(page.getByAltText("Podgląd zdjęcia")).toBeVisible();
+    await page.getByRole("button", { name: "Wyślij" }).click();
+    await expect(page.getByText("Odczytano paragon: BIEDRONKA · 45.97")).toBeVisible();
+    await expect(page.getByText("Zakupy z paragonu", { exact: true })).toBeVisible();
+    await page.screenshot({ path: `${shots}/36-assistant-receipt.png` });
+    await page.getByRole("button", { name: "Zastosuj" }).click();
+    await expect(page.getByText("Zastosowano", { exact: true })).toHaveCount(2);
+
+    // Planning: a new category with a goal and money in two months, applied and undone.
+    await page.getByLabel("Asystent").fill("musimy kupić prezent za 700");
+    await page.keyboard.press("Enter");
+    await expect(page.getByText("Nowa kategoria: Prezent dla mamy")).toBeVisible();
+    await expect(page.getByText("Przydziały — 2027-01")).toBeVisible();
+    await page.screenshot({ path: `${shots}/37-assistant-budget-plan.png` });
+    await page.getByRole("button", { name: "Zastosuj" }).click();
+    await expect(page.getByText("Zastosowano", { exact: true })).toHaveCount(3);
+    await page.getByRole("button", { name: "Cofnij" }).first().click();
+    await expect(page.getByText("Cofnięto", { exact: true })).toBeVisible();
+
+    await page.goto(`${budgetUrl}/transactions`);
+    await expect(page.getByRole("cell", { name: "Kino Asystent" })).toHaveCount(1);
+    await expect(page.getByRole("cell", { name: "Biedronka Asystent" })).toHaveCount(1);
+
+    // The partner finds the assistant in "More" on her phone.
+    await ola.goto(`${budgetUrl}/more`);
+    await ola.getByRole("link", { name: /Asystent/ }).click();
+    await expect(ola.getByText("Jak stoimy w tym miesiącu?")).toBeVisible();
+    await ola.screenshot({ path: `${shots}/35-mobile-assistant.png` });
+  } finally {
+    mock.close();
+  }
 
   await phone.close();
 });

@@ -1,3 +1,4 @@
+export * from "./assistant.ts";
 export * from "./budget-engine.ts";
 export * from "./date.ts";
 export * from "./finance.ts";

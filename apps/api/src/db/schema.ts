@@ -142,6 +142,17 @@ export const invites = pgTable("invites", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+/** Instance-wide settings edited in the admin panel, one JSON value per key. */
+export const instanceSettings = pgTable("instance_settings", {
+  key: text("key").primaryKey(),
+  value: jsonb("value").$type<Record<string, unknown>>().notNull(),
+  updatedBy: text("updated_by").references(() => user.id, { onDelete: "set null" }),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .notNull()
+    .defaultNow()
+    .$onUpdate(() => new Date()),
+});
+
 // ---------------------------------------------------------------------------
 // Budgets & permissions
 // ---------------------------------------------------------------------------
@@ -153,6 +164,8 @@ export const budgets = pgTable("budgets", {
   id: uuid("id").primaryKey().defaultRandom(),
   name: text("name").notNull(),
   currency: char("currency", { length: 3 }).notNull(),
+  /** The owner allowed sending this budget's data to the instance's AI assistant. */
+  assistantEnabled: boolean("assistant_enabled").notNull().default(false),
   createdBy: text("created_by").references(() => user.id, { onDelete: "set null" }),
   ...timestamps,
 });

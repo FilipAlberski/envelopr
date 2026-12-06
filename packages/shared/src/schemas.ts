@@ -47,6 +47,8 @@ export type CreateBudgetInput = z.infer<typeof createBudgetSchema>;
 
 export const updateBudgetSchema = z.object({
   name: z.string().trim().min(1).max(100).optional(),
+  /** Allow sending this budget's data to the instance's AI assistant. */
+  assistantEnabled: z.boolean().optional(),
 });
 export type UpdateBudgetInput = z.infer<typeof updateBudgetSchema>;
 

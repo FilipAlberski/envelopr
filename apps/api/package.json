@@ -12,6 +12,7 @@
     "cli": "node src/cli.ts"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.17.0",
     "@better-auth/passkey": "1.7.26",
     "@electric-sql/pglite": "^0.5.16",
     "@envelopr/shared": "workspace:*",

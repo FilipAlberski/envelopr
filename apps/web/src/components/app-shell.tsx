@@ -11,11 +11,12 @@ import {
   Menu,
   Plus,
   Settings2,
+  Sparkles,
   Wallet,
 } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { accountsQuery, budgetQuery } from "@/lib/queries";
+import { accountsQuery, assistantStatusQuery, budgetQuery } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { AccountDialog } from "./account-dialog";
 import { BudgetSwitcher } from "./budget-switcher";
@@ -33,7 +34,8 @@ type BudgetPath =
   | "/budgets/$budgetId/accounts"
   | "/budgets/$budgetId/settings"
   | "/budgets/$budgetId/more"
-  | "/budgets/$budgetId/reports";
+  | "/budgets/$budgetId/reports"
+  | "/budgets/$budgetId/assistant";
 
 interface NavItem {
   label: string;
@@ -42,14 +44,22 @@ interface NavItem {
   exact?: boolean;
 }
 
-function useBudgetNav(): NavItem[] {
+function useBudgetNav(budgetId: string | undefined): NavItem[] {
   const { t } = useTranslation();
+  // Shown once the admin connected a provider; the page explains a budget that is off.
+  const { data: assistant } = useQuery({
+    ...assistantStatusQuery(budgetId ?? ""),
+    enabled: !!budgetId,
+  });
   return [
     { label: t("nav.budget"), icon: Wallet, to: "/budgets/$budgetId", exact: true },
     { label: t("nav.assign"), icon: HandCoins, to: "/budgets/$budgetId/assign" },
     { label: t("nav.transactions"), icon: ArrowLeftRight, to: "/budgets/$budgetId/transactions" },
     { label: t("nav.accounts"), icon: Landmark, to: "/budgets/$budgetId/accounts", exact: true },
     { label: t("nav.reports"), icon: ChartPie, to: "/budgets/$budgetId/reports" },
+    ...(assistant?.configured
+      ? [{ label: t("nav.assistant"), icon: Sparkles, to: "/budgets/$budgetId/assistant" } as const]
+      : []),
     { label: t("nav.budgetSettings"), icon: Settings2, to: "/budgets/$budgetId/settings" },
   ];
 }
@@ -221,7 +231,7 @@ function MobileNav({ budgetId }: { budgetId?: string }) {
 
 export function AppShell({ me, children }: { me: UserDto; children: ReactNode }) {
   const { budgetId } = useParams({ strict: false }) as { budgetId?: string };
-  const nav = useBudgetNav();
+  const nav = useBudgetNav(budgetId);
   const { data: budget } = useQuery({ ...budgetQuery(budgetId ?? ""), enabled: !!budgetId });
   const { canEdit } = budgetPermissions(budget?.role);
 

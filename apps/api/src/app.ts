@@ -10,6 +10,7 @@ import { HttpError } from "./lib/errors.ts";
 import { authHeaders, sendFetchResponse } from "./lib/http.ts";
 import { accountRoutes } from "./routes/accounts.ts";
 import { adminRoutes } from "./routes/admin.ts";
+import { assistantRoutes } from "./routes/assistant.ts";
 import { budgetMonthRoutes } from "./routes/budget-months.ts";
 import { budgetRoutes } from "./routes/budgets.ts";
 import { categoryRoutes } from "./routes/categories.ts";
@@ -97,6 +98,7 @@ export async function buildApp(deps: AppDeps, options: FastifyServerOptions = {}
   await app.register(async (scope) => transactionRoutes(scope, routeDeps));
   await app.register(async (scope) => scheduleRoutes(scope, routeDeps));
   await app.register(async (scope) => adminRoutes(scope, routeDeps));
+  await app.register(async (scope) => assistantRoutes(scope, routeDeps));
 
   // Serve the built SPA (single container deployment).
   const webDist = deps.config.WEB_DIST ? path.resolve(deps.config.WEB_DIST) : null;
