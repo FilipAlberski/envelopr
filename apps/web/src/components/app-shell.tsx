@@ -9,6 +9,7 @@ import {
   LayoutGrid,
   type LucideIcon,
   Menu,
+  PencilLine,
   Plus,
   Settings2,
   Sparkles,
@@ -25,6 +26,12 @@ import { MobileBarProvider, MobileBarSlots } from "./mobile-bar";
 import { Money } from "./money";
 import { PendingSync } from "./pending-sync";
 import { QuickAddProvider, useQuickAdd } from "./quick-add";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "./ui/dropdown-menu";
 import { UserMenu } from "./user-menu";
 
 type BudgetPath =
@@ -142,8 +149,14 @@ function MobileNav({ budgetId }: { budgetId?: string }) {
   const quickAdd = useQuickAdd();
   const navigate = useNavigate();
   const { data: accounts } = useQuery({ ...accountsQuery(budgetId ?? ""), enabled: !!budgetId });
+  const { data: assistant } = useQuery({
+    ...assistantStatusQuery(budgetId ?? ""),
+    enabled: !!budgetId,
+  });
   const item = "flex flex-1 flex-col items-center gap-0.5 py-1.5 text-[10px] text-muted-foreground";
   const active = { className: "text-primary" };
+  const fab =
+    "-mt-4 flex size-12 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg active:scale-95";
 
   if (!budgetId) {
     return (
@@ -196,16 +209,36 @@ function MobileNav({ budgetId }: { budgetId?: string }) {
         {t("nav.transactions")}
       </Link>
       <div className="flex flex-1 justify-center">
-        {quickAdd.available && (
-          <button
-            type="button"
-            onClick={add}
-            className="-mt-4 flex size-12 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg active:scale-95"
-            aria-label={t("transactions.add")}
-          >
-            <Plus className="size-6" />
-          </button>
-        )}
+        {quickAdd.available &&
+          (assistant?.configured && assistant.budgetEnabled && accounts?.length !== 0 ? (
+            // With the assistant on, + asks how to add: by hand or by telling the AI.
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button type="button" className={fab} aria-label={t("transactions.add")}>
+                  <Plus className="size-6" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent side="top" align="center" sideOffset={8} className="w-56">
+                <DropdownMenuItem className="gap-3 py-3 text-base" onSelect={add}>
+                  <PencilLine className="size-5" />
+                  {t("transactions.addManually")}
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  className="gap-3 py-3 text-base"
+                  onSelect={() =>
+                    void navigate({ to: "/budgets/$budgetId/assistant", params: { budgetId } })
+                  }
+                >
+                  <Sparkles className="size-5 text-primary" />
+                  {t("transactions.addWithAi")}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : (
+            <button type="button" onClick={add} className={fab} aria-label={t("transactions.add")}>
+              <Plus className="size-6" />
+            </button>
+          ))}
       </div>
       <Link
         to="/budgets/$budgetId/accounts"

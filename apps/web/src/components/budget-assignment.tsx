@@ -1,5 +1,5 @@
 import type { BudgetMonthDto, CategoryDto, UpdateAssignmentsInput } from "@envelopr/shared";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { Money } from "@/components/money";
@@ -7,6 +7,7 @@ import { formatAmountInput, MoneyInput, parseAmountInput } from "@/components/mo
 import { ResponsiveModal } from "@/components/responsive-modal";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
+import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import {
   Select,
   SelectContent,
@@ -20,6 +21,13 @@ import { cn } from "@/lib/utils";
 
 type CategoryMonth = BudgetMonthDto["categories"][string];
 
+type AssignMode = "set" | "add" | "subtract";
+
+/**
+ * The amount assigned to a category. While it is focused, + / − / = buttons
+ * switch between typing the change ("add 400") and typing the new total, so
+ * nobody has to work out 2000 + 400 in their head (phone keypads have no +).
+ */
 export function AssignedInput({
   category,
   value,
@@ -35,62 +43,162 @@ export function AssignedInput({
 }) {
   const { t } = useTranslation();
   const [draft, setDraft] = useState<{ text: string; assigned: number; version: string | null }>();
+  const [mode, setMode] = useState<AssignMode>("set");
+  const [focused, setFocused] = useState(false);
   const [pending, setPending] = useState(false);
   const [invalid, setInvalid] = useState(false);
-  const display = formatAmountInput(value.assigned, currency, currentLocale());
+  const input = useRef<HTMLInputElement>(null);
+  const locale = currentLocale();
+  const display = formatAmountInput(value.assigned, currency, locale);
+  const base = draft?.assigned ?? value.assigned;
+
+  /** The new assigned amount, or undefined when nothing changes; NaN when invalid. */
+  function result(text: string | undefined): number | undefined {
+    if (text === undefined) return undefined;
+    const typed = parseAmountInput(text, currency);
+    if (mode === "set") return typed ?? 0;
+    if (typed === null) return undefined;
+    return mode === "add" ? base + typed : base - typed;
+  }
+
+  function reset() {
+    setDraft(undefined);
+    setMode("set");
+    setInvalid(false);
+  }
 
   async function commit() {
-    if (!draft) return;
-    const assigned = parseAmountInput(draft.text, currency) ?? 0;
-    if (!Number.isSafeInteger(assigned)) {
+    setFocused(false);
+    if (!draft) {
+      setMode("set");
+      return;
+    }
+    const assigned = result(draft.text);
+    if (assigned !== undefined && !Number.isSafeInteger(assigned)) {
       setInvalid(true);
       return;
     }
-    setDraft(undefined);
-    if (assigned === draft.assigned) return;
+    const version = draft.version;
+    reset();
+    if (assigned === undefined || assigned === draft.assigned) return;
     setPending(true);
     try {
-      await save([{ categoryId: category.id, assigned, version: draft.version }]);
+      await save([{ categoryId: category.id, assigned, version }]);
     } finally {
       setPending(false);
     }
   }
 
+  function choose(next: AssignMode) {
+    setInvalid(false);
+    setMode(next);
+    // + and − start from an empty field: you type only the change.
+    setDraft({
+      assigned: base,
+      version: draft ? draft.version : value.version,
+      text: next === "set" ? formatAmountInput(base, currency, locale) : "",
+    });
+    input.current?.focus();
+    if (next === "set") requestAnimationFrame(() => input.current?.select());
+  }
+
+  const preview = mode === "set" ? undefined : result(draft?.text);
+  const modes: { mode: AssignMode; label: string; aria: string }[] = [
+    { mode: "add", label: "+", aria: t("categories.assignAdd") },
+    { mode: "subtract", label: "−", aria: t("categories.assignSubtract") },
+    { mode: "set", label: "=", aria: t("categories.assignSet") },
+  ];
+
   return (
-    <MoneyInput
-      aria-label={`${category.name} · ${t("categories.assigned")}`}
-      aria-invalid={invalid}
-      title={invalid ? t("categories.invalidAmount") : undefined}
-      data-budget-assignment=""
-      className={cn("h-8 px-1.5", className)}
-      readOnly={pending}
-      value={draft?.text ?? display}
-      onFocus={(event) => event.currentTarget.select()}
-      onChange={(event) => {
-        setInvalid(false);
-        setDraft({
-          assigned: draft?.assigned ?? value.assigned,
-          version: draft ? draft.version : value.version,
-          text: event.target.value,
-        });
-      }}
-      onBlur={() => void commit()}
-      onKeyDown={(event) => {
-        if (event.key === "Escape") {
-          setInvalid(false);
-          setDraft(undefined);
-        }
-        if (event.key !== "Enter") return;
-        event.preventDefault();
-        const input = event.currentTarget;
-        const fields = [
-          ...document.querySelectorAll<HTMLInputElement>("input[data-budget-assignment]"),
-        ];
-        const next = fields[fields.indexOf(input) + 1];
-        if (next) next.focus();
-        else input.blur();
-      }}
-    />
+    <Popover open={focused && !pending}>
+      <PopoverAnchor asChild>
+        <MoneyInput
+          ref={input}
+          aria-label={`${category.name} · ${t("categories.assigned")}`}
+          aria-invalid={invalid}
+          title={invalid ? t("categories.invalidAmount") : undefined}
+          data-budget-assignment=""
+          className={cn("h-8 px-1.5", className)}
+          readOnly={pending}
+          placeholder={mode === "set" ? undefined : mode === "add" ? "+" : "−"}
+          value={draft?.text ?? display}
+          onFocus={(event) => {
+            setFocused(true);
+            if (mode === "set") event.currentTarget.select();
+          }}
+          onChange={(event) => {
+            setInvalid(false);
+            setDraft({
+              assigned: base,
+              version: draft ? draft.version : value.version,
+              text: event.target.value,
+            });
+          }}
+          // Moving to the + / − / = buttons keeps editing; anywhere else saves at once.
+          onBlur={(event) => {
+            if (event.relatedTarget?.closest("[data-assign-mode]")) return;
+            void commit();
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              reset();
+              event.currentTarget.blur();
+            }
+            if (event.key === "+" || event.key === "-") {
+              // On a keyboard, + or − typed first switches the mode too.
+              if (
+                (draft?.text ?? display) === display ||
+                event.currentTarget.selectionStart === 0
+              ) {
+                event.preventDefault();
+                choose(event.key === "+" ? "add" : "subtract");
+                return;
+              }
+            }
+            if (event.key !== "Enter") return;
+            event.preventDefault();
+            const current = event.currentTarget;
+            const fields = [
+              ...document.querySelectorAll<HTMLInputElement>("input[data-budget-assignment]"),
+            ];
+            const next = fields[fields.indexOf(current) + 1];
+            if (next) next.focus();
+            else current.blur();
+          }}
+        />
+      </PopoverAnchor>
+      <PopoverContent
+        side="bottom"
+        align="end"
+        sideOffset={6}
+        className="flex w-auto items-center gap-1 p-1"
+        onOpenAutoFocus={(event) => event.preventDefault()}
+        onCloseAutoFocus={(event) => event.preventDefault()}
+      >
+        {modes.map((item) => (
+          <Button
+            key={item.mode}
+            type="button"
+            size="sm"
+            variant={mode === item.mode ? "default" : "ghost"}
+            className="money h-9 w-10 text-lg"
+            aria-label={item.aria}
+            aria-pressed={mode === item.mode}
+            data-assign-mode=""
+            // Keep the keyboard open: the field must not lose focus.
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => choose(item.mode)}
+          >
+            {item.label}
+          </Button>
+        ))}
+        {preview !== undefined && Number.isSafeInteger(preview) && (
+          <span className="money px-2 text-sm text-muted-foreground">
+            = {formatAmountInput(preview, currency, locale)}
+          </span>
+        )}
+      </PopoverContent>
+    </Popover>
   );
 }
 

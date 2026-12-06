@@ -244,6 +244,23 @@ test("a couple sets up a shared budget with equal permissions", async ({ page, b
   await expect(summary).toHaveAttribute("data-direction", "previous");
   await expect(foodAssignment).toHaveValue("250,00");
 
+  // + and − change the assignment by the typed amount, without mental arithmetic.
+  await foodAssignment.click();
+  await page.getByRole("button", { name: "Dodaj do przydziału" }).click();
+  await expect(foodAssignment).toBeFocused();
+  await expect(foodAssignment).toHaveValue("");
+  await page.keyboard.type("5000");
+  await expect(page.getByText("= 300,00")).toBeVisible();
+  await foodAssignment.press("Enter");
+  await expect(foodAssignment).toHaveValue("300,00");
+  await foodAssignment.click();
+  const subtract = page.getByRole("button", { name: "Odejmij od przydziału" });
+  await expect(subtract).toHaveCount(1); // the next field's buttons fade out first
+  await subtract.click();
+  await page.keyboard.type("5000");
+  await foodAssignment.press("Enter");
+  await expect(foodAssignment).toHaveValue("250,00");
+
   // Funding a future month reduces the current amount available to assign.
   const futureAssigned = page.getByText("Zarezerwowano na przyszłe miesiące:", { exact: false });
   await expect(futureAssigned).toHaveCount(0);

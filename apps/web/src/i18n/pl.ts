@@ -298,6 +298,8 @@ export const pl = {
   transactions: {
     title: "Transakcje",
     add: "Dodaj transakcję",
+    addManually: "Wpisz ręcznie",
+    addWithAi: "Przez asystenta AI",
     new: "Nowa transakcja",
     edit: "Edytuj transakcję",
     outflow: "Wydatek",
@@ -398,6 +400,9 @@ export const pl = {
     destination: "Kategoria docelowa",
     chooseCategory: "Wybierz kategorię",
     invalidAmount: "Podaj kwotę w dostępnym zakresie",
+    assignAdd: "Dodaj do przydziału",
+    assignSubtract: "Odejmij od przydziału",
+    assignSet: "Wpisz nową kwotę przydziału",
     assignmentConflict: "Ktoś zmienił przydział. Sprawdź aktualne kwoty i spróbuj ponownie.",
     loadingBudget: "Ładowanie budżetu…",
   },

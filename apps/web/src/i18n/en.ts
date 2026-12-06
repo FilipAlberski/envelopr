@@ -300,6 +300,8 @@ export const en: Translations = {
   transactions: {
     title: "Transactions",
     add: "Add transaction",
+    addManually: "Enter manually",
+    addWithAi: "With the AI assistant",
     new: "New transaction",
     edit: "Edit transaction",
     outflow: "Expense",
@@ -400,6 +402,9 @@ export const en: Translations = {
     destination: "Destination category",
     chooseCategory: "Choose a category",
     invalidAmount: "Enter an amount within the available range",
+    assignAdd: "Add to the assigned amount",
+    assignSubtract: "Subtract from the assigned amount",
+    assignSet: "Type the new assigned amount",
     assignmentConflict: "Someone changed an assignment. Review the current amounts and try again.",
     loadingBudget: "Loading budget…",
   },
