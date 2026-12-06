@@ -16,6 +16,7 @@ import {
   Check,
   Loader2,
   type LucideIcon,
+  PencilLine,
   Receipt,
   RotateCcw,
   Sparkles,
@@ -35,6 +36,7 @@ import { toast } from "sonner";
 import { EmptyState } from "@/components/empty-state";
 import { Money } from "@/components/money";
 import { PageHeader } from "@/components/page-header";
+import { useQuickAdd } from "@/components/quick-add";
 import { Button } from "@/components/ui/button";
 import { ApiError, api, errorMessage } from "@/lib/api";
 import { type PreparedImage, prepareImage } from "@/lib/image";
@@ -483,6 +485,7 @@ function Unavailable({ budgetId, configured }: { budgetId: string; configured: b
 
 export function AssistantPage({ budgetId }: { budgetId: string }) {
   const { t } = useTranslation();
+  const quickAdd = useQuickAdd();
   const { data: budget } = useSuspenseQuery(budgetQuery(budgetId));
   const { data: status } = useSuspenseQuery(assistantStatusQuery(budgetId));
   const { canEdit } = budgetPermissions(budget.role);
@@ -610,15 +613,25 @@ export function AssistantPage({ budgetId }: { budgetId: string }) {
         title={t("assistant.title")}
         description={t("assistant.subtitle")}
         actions={
-          items.length > 0 ? (
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={Boolean(busy)}
-              onClick={() => setItems([])}
-            >
-              <RotateCcw /> {t("assistant.clear")}
-            </Button>
+          canEdit || items.length > 0 ? (
+            <div className="flex gap-2">
+              {canEdit && quickAdd.available && (
+                // The + button may open the assistant by default; typing by hand is one tap away.
+                <Button variant="outline" size="sm" onClick={() => quickAdd.open()}>
+                  <PencilLine /> {t("transactions.addManually")}
+                </Button>
+              )}
+              {items.length > 0 && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={Boolean(busy)}
+                  onClick={() => setItems([])}
+                >
+                  <RotateCcw /> {t("assistant.clear")}
+                </Button>
+              )}
+            </div>
           ) : undefined
         }
       />

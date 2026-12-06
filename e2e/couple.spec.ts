@@ -691,7 +691,7 @@ test("a couple sets up a shared budget with equal permissions", async ({ page, b
     await expect(page.getByText("Asystent włączony dla tego budżetu")).toBeVisible();
 
     await page.goto(`${budgetUrl}/assistant`);
-    await page.getByLabel("Asystent").fill("kino 30 zł");
+    await page.getByRole("textbox", { name: "Asystent" }).fill("kino 30 zł");
     await page.keyboard.press("Enter");
     await expect(page.getByText("Bilety do kina")).toBeVisible();
     await expect(page.getByText("Proponuję dodać wydatek 30 zł")).toBeVisible();
@@ -718,7 +718,7 @@ test("a couple sets up a shared budget with equal permissions", async ({ page, b
     await expect(page.getByText("Zastosowano", { exact: true })).toHaveCount(2);
 
     // Planning: a new category with a goal and money in two months, applied and undone.
-    await page.getByLabel("Asystent").fill("musimy kupić prezent za 700");
+    await page.getByRole("textbox", { name: "Asystent" }).fill("musimy kupić prezent za 700");
     await page.keyboard.press("Enter");
     await expect(page.getByText("Nowa kategoria: Prezent dla mamy")).toBeVisible();
     await expect(page.getByText("Przydziały — 2027-01")).toBeVisible();
@@ -737,6 +737,22 @@ test("a couple sets up a shared budget with equal permissions", async ({ page, b
     await ola.getByRole("link", { name: /Asystent/ }).click();
     await expect(ola.getByText("Jak stoimy w tym miesiącu?")).toBeVisible();
     await ola.screenshot({ path: `${shots}/35-mobile-assistant.png` });
+
+    // With the assistant on, + opens it at once; typing by hand stays one tap away.
+    await ola.goto(`${budgetUrl}/transactions`);
+    await ola.getByRole("button", { name: "Przez asystenta AI" }).click();
+    await expect(ola).toHaveURL(/\/assistant$/);
+    await ola.getByRole("button", { name: "Wpisz ręcznie" }).click();
+    await expect(ola.getByRole("dialog", { name: "Nowa transakcja" })).toBeVisible();
+    await ola.keyboard.press("Escape");
+
+    // Settings can make + open the manual form instead.
+    await ola.goto("/settings");
+    await ola.getByRole("radio", { name: "Wpisz ręcznie" }).click();
+    await ola.goto(`${budgetUrl}/transactions`);
+    await ola.getByRole("button", { name: "Wpisz ręcznie" }).click();
+    await expect(ola.getByRole("dialog", { name: "Nowa transakcja" })).toBeVisible();
+    await ola.keyboard.press("Escape");
   } finally {
     mock.close();
   }

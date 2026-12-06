@@ -188,6 +188,11 @@ export const pl = {
     themeDark: "Ciemny",
     themeSystem: "Systemowy",
     language: "Język",
+    plusAction: "Plus na telefonie",
+    plusActionAi: "Asystent AI",
+    plusActionManual: "Wpisz ręcznie",
+    plusActionHint:
+      "Co robi dotknięcie zielonego plusa, gdy asystent jest włączony. Przytrzymaj plus, żeby wybrać drugą opcję. Ustawienie dotyczy tego urządzenia.",
     changePassword: "Zmień hasło",
     currentPassword: "Obecne hasło",
     newPassword: "Nowe hasło",

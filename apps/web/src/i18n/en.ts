@@ -190,6 +190,11 @@ export const en: Translations = {
     themeDark: "Dark",
     themeSystem: "System",
     language: "Language",
+    plusAction: "Phone + button",
+    plusActionAi: "AI assistant",
+    plusActionManual: "Enter manually",
+    plusActionHint:
+      "What tapping the green + does when the assistant is on. Press and hold + for the other option. This setting applies to this device.",
     changePassword: "Change password",
     currentPassword: "Current password",
     newPassword: "New password",

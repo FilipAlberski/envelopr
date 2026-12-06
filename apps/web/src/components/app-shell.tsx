@@ -15,8 +15,9 @@ import {
   Sparkles,
   Wallet,
 } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { usePlusAction } from "@/lib/plus-action";
 import { accountsQuery, assistantStatusQuery, budgetQuery } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { AccountDialog } from "./account-dialog";
@@ -144,6 +145,83 @@ function SidebarAccounts({ budgetId, canEdit }: { budgetId: string; canEdit: boo
   );
 }
 
+const LONG_PRESS_MS = 450;
+
+/**
+ * The phone's + with the assistant on: a tap does what Settings say (AI by
+ * default), a long press offers both ways to add a transaction.
+ */
+function PlusButton({
+  className,
+  onManual,
+  onAi,
+}: {
+  className: string;
+  onManual: () => void;
+  onAi: () => void;
+}) {
+  const { t } = useTranslation();
+  const action = usePlusAction();
+  const [menu, setMenu] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const longPressed = useRef(false);
+
+  return (
+    <DropdownMenu open={menu} onOpenChange={setMenu}>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          className={cn(className, "touch-manipulation select-none [-webkit-touch-callout:none]")}
+          aria-label={t(action === "ai" ? "transactions.addWithAi" : "transactions.addManually")}
+          // Radix opens the menu on pointer down; we open it only on a long press.
+          onPointerDown={(event) => {
+            event.preventDefault();
+            longPressed.current = false;
+            clearTimeout(timer.current);
+            timer.current = setTimeout(() => {
+              longPressed.current = true;
+              setMenu(true);
+            }, LONG_PRESS_MS);
+          }}
+          onPointerUp={() => clearTimeout(timer.current)}
+          onPointerLeave={() => clearTimeout(timer.current)}
+          onContextMenu={(event) => event.preventDefault()}
+          onKeyDown={(event) => {
+            if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+              event.preventDefault();
+              setMenu(true);
+            }
+          }}
+          onClick={() => {
+            if (longPressed.current) return;
+            if (action === "ai") onAi();
+            else onManual();
+          }}
+        >
+          {action === "ai" ? (
+            <span className="relative">
+              <Plus className="size-6" />
+              <Sparkles className="absolute -top-1.5 -right-2 size-3" aria-hidden="true" />
+            </span>
+          ) : (
+            <Plus className="size-6" />
+          )}
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent side="top" align="center" sideOffset={8} className="w-56">
+        <DropdownMenuItem className="gap-3 py-3 text-base" onSelect={onAi}>
+          <Sparkles className="size-5 text-primary" />
+          {t("transactions.addWithAi")}
+        </DropdownMenuItem>
+        <DropdownMenuItem className="gap-3 py-3 text-base" onSelect={onManual}>
+          <PencilLine className="size-5" />
+          {t("transactions.addManually")}
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
 function MobileNav({ budgetId }: { budgetId?: string }) {
   const { t } = useTranslation();
   const quickAdd = useQuickAdd();
@@ -211,29 +289,13 @@ function MobileNav({ budgetId }: { budgetId?: string }) {
       <div className="flex flex-1 justify-center">
         {quickAdd.available &&
           (assistant?.configured && assistant.budgetEnabled && accounts?.length !== 0 ? (
-            // With the assistant on, + asks how to add: by hand or by telling the AI.
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <button type="button" className={fab} aria-label={t("transactions.add")}>
-                  <Plus className="size-6" />
-                </button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent side="top" align="center" sideOffset={8} className="w-56">
-                <DropdownMenuItem className="gap-3 py-3 text-base" onSelect={add}>
-                  <PencilLine className="size-5" />
-                  {t("transactions.addManually")}
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  className="gap-3 py-3 text-base"
-                  onSelect={() =>
-                    void navigate({ to: "/budgets/$budgetId/assistant", params: { budgetId } })
-                  }
-                >
-                  <Sparkles className="size-5 text-primary" />
-                  {t("transactions.addWithAi")}
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
+            <PlusButton
+              className={fab}
+              onManual={add}
+              onAi={() =>
+                void navigate({ to: "/budgets/$budgetId/assistant", params: { budgetId } })
+              }
+            />
           ) : (
             <button type="button" onClick={add} className={fab} aria-label={t("transactions.add")}>
               <Plus className="size-6" />

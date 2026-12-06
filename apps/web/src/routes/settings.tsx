@@ -1,6 +1,6 @@
 import { passwordSchema } from "@envelopr/shared";
 import { useSuspenseQuery } from "@tanstack/react-query";
-import { LogOut, Monitor, Moon, Sun } from "lucide-react";
+import { LogOut, Monitor, Moon, PencilLine, Sparkles, Sun } from "lucide-react";
 import { useTheme } from "next-themes";
 import { type FormEvent, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -23,6 +23,7 @@ import { useLogout } from "@/components/user-menu";
 import { LANGUAGES, type Language, setLanguage } from "@/i18n";
 import { errorMessage } from "@/lib/api";
 import { authClient } from "@/lib/auth-client";
+import { setPlusAction, usePlusAction } from "@/lib/plus-action";
 import { meQuery } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 
@@ -97,6 +98,11 @@ function AppearanceCard() {
     { value: "dark", label: t("settings.themeDark"), icon: Moon },
     { value: "system", label: t("settings.themeSystem"), icon: Monitor },
   ];
+  const plusAction = usePlusAction();
+  const plusActions = [
+    { value: "ai", label: t("settings.plusActionAi"), icon: Sparkles },
+    { value: "manual", label: t("settings.plusActionManual"), icon: PencilLine },
+  ] as const;
   return (
     <Card>
       <CardHeader>
@@ -120,6 +126,29 @@ function AppearanceCard() {
               </Button>
             ))}
           </div>
+        </div>
+        <div className="grid gap-2">
+          <Label>{t("settings.plusAction")}</Label>
+          <div
+            className="flex flex-wrap gap-2"
+            role="radiogroup"
+            aria-label={t("settings.plusAction")}
+          >
+            {plusActions.map(({ value, label, icon: Icon }) => (
+              <Button
+                key={value}
+                type="button"
+                role="radio"
+                aria-checked={plusAction === value}
+                variant="outline"
+                className={cn(plusAction === value && "border-primary bg-primary/10")}
+                onClick={() => setPlusAction(value)}
+              >
+                <Icon /> {label}
+              </Button>
+            ))}
+          </div>
+          <p className="text-sm text-muted-foreground">{t("settings.plusActionHint")}</p>
         </div>
         <div className="grid gap-2">
           <Label htmlFor="language">{t("settings.language")}</Label>
