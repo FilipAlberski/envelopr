@@ -578,6 +578,7 @@ describe("monthly budget", () => {
       assigned: 0,
       activity: 0,
       available: 0,
+      goal: null,
     });
 
     const writes = await Promise.all([
@@ -1111,5 +1112,94 @@ describe("quick budgeting", () => {
     const viewer = await t.register("Ola", "viewer@example.com", { inviteToken: token });
     await ok("POST", "/members", { email: "viewer@example.com", role: "viewer" });
     expect((await call("PUT", path, { changes }, viewer.cookie)).status).toBe(403);
+  });
+});
+
+describe("category goals by date and archive", () => {
+  const month = (m: string) => ok<BudgetMonthDto>("GET", `/months/${m}`);
+  async function assign(m: string, categoryId: string, assigned: number) {
+    const version = (await month(m)).categories[categoryId]?.version ?? null;
+    await ok("PATCH", `/months/${m}`, [{ categoryId, assigned, version }]);
+  }
+
+  it("spreads a target by month over the months left, counting earlier assignments", async () => {
+    const xmas = await createCategory("Wydarzenia", "Wigilia 2026");
+    await ok("PATCH", `/categories/${xmas}`, { goalTarget: 1500_00, goalMonth: "2026-12" });
+    expect((await month("2026-10")).categories[xmas]?.goal).toBe(500_00);
+    await assign("2026-10", xmas, 300_00);
+    // 1200 missing over November and December.
+    expect((await month("2026-11")).categories[xmas]?.goal).toBe(600_00);
+    await assign("2026-11", xmas, 1200_00);
+    expect((await month("2026-12")).categories[xmas]?.goal).toBe(0);
+    expect((await month("2027-01")).categories[xmas]?.goal).toBeNull();
+
+    // A monthly goal replaces the dated one, and the other way round.
+    const after = await ok<CategoryGroupDto[]>("PATCH", `/categories/${xmas}`, {
+      monthlyGoal: 100_00,
+    });
+    expect(after.flatMap((g) => g.categories).find((c) => c.id === xmas)).toMatchObject({
+      monthlyGoal: 100_00,
+      goalTarget: null,
+      goalMonth: null,
+    });
+    expect((await call("PATCH", `/categories/${xmas}`, { goalTarget: 100_00 })).status).toBe(400);
+  });
+
+  it("archives a finished event, releasing the leftover, and restores it", async () => {
+    const account = await createAccount({ name: "Konto", balance: 5000_00 });
+    const xmas = await createCategory("Wydarzenia", "Wigilia 2026");
+    const food = await createCategory("Codzienne", "Jedzenie");
+    await assign("2026-11", xmas, 1000_00);
+    await assign("2027-01", xmas, 50_00);
+    await addTx({ accountId: account.id, amount: -800_00, categoryId: xmas });
+    const before = await month("2026-11");
+
+    // Overspent categories must be covered first.
+    await addTx({ accountId: account.id, amount: -300_00, categoryId: xmas });
+    const overspent = await call("POST", `/categories/${xmas}/archive`, { month: "2026-11" });
+    expect(overspent.status).toBe(409);
+    await assign("2026-11", xmas, 1100_00);
+    await assign("2026-11", xmas, 1150_00); // 50 left over
+
+    const groups = await ok<CategoryGroupDto[]>("POST", `/categories/${xmas}/archive`, {
+      month: "2026-11",
+      moveTo: food,
+    });
+    const archived = groups.flatMap((g) => g.categories).find((c) => c.id === xmas);
+    expect(archived).toMatchObject({ hidden: true, archivedAt: expect.any(String) });
+
+    const after = await month("2026-11");
+    expect(after.categories[xmas]?.available).toBe(0);
+    expect(after.categories[food]?.assigned).toBe(50_00);
+    // The future assignment went back to Ready to Assign, nothing else changed.
+    expect((await month("2027-01")).categories[xmas]?.assigned).toBe(0);
+    // Ready to Assign: +50 from January, −150 for the extra assigned in November.
+    expect(after.readyToAssign).toBe(before.readyToAssign - 100_00);
+
+    const list = await ok<
+      { id: string; name: string; assigned: number; spent: number; transactionCount: number }[]
+    >("GET", "/categories/archived");
+    expect(list).toEqual([
+      expect.objectContaining({
+        id: xmas,
+        name: "Wigilia 2026",
+        groupName: "Wydarzenia",
+        assigned: 1100_00,
+        spent: 1100_00,
+        transactionCount: 2,
+        firstDate: "2026-11-10",
+        lastDate: "2026-11-10",
+      }),
+    ]);
+    expect((await call("POST", `/categories/${xmas}/archive`, { month: "2026-11" })).status).toBe(
+      400,
+    );
+
+    const restored = await ok<CategoryGroupDto[]>("POST", `/categories/${xmas}/unarchive`);
+    expect(restored.flatMap((g) => g.categories).find((c) => c.id === xmas)).toMatchObject({
+      hidden: false,
+      archivedAt: null,
+    });
+    expect(await ok("GET", "/categories/archived")).toEqual([]);
   });
 });

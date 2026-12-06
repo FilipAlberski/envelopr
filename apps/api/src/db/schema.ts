@@ -252,6 +252,11 @@ export const categories = pgTable(
     sortOrder: integer("sort_order").notNull().default(0),
     note: text("note"),
     monthlyGoal: bigint("monthly_goal", { mode: "number" }),
+    /** A total to reach by goalMonth (e.g. Christmas); excludes monthlyGoal. */
+    goalTarget: bigint("goal_target", { mode: "number" }),
+    goalMonth: text("goal_month"),
+    /** Finished one-off categories (events): out of the budget and pickers, kept for reports. */
+    archivedAt: timestamp("archived_at", { withTimezone: true }),
     paymentAccountId: uuid("payment_account_id")
       .unique()
       .references(() => accounts.id, { onDelete: "cascade" }),

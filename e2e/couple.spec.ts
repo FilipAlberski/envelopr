@@ -359,7 +359,7 @@ test("a couple sets up a shared budget with equal permissions", async ({ page, b
 
   // Monthly goals and accessible reordering.
   await page.getByRole("button", { name: "Chemia", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Cel miesięczny" }).click();
+  await page.getByRole("menuitem", { name: "Cel", exact: true }).click();
   await page.getByLabel("Kwota miesięczna").fill("10000");
   await page.getByRole("dialog").getByRole("button", { name: "Zapisz" }).click();
   await expect(page.getByRole("progressbar", { name: /Brakuje 50,00/ })).toBeVisible();
@@ -373,6 +373,40 @@ test("a couple sets up a shared budget with equal permissions", async ({ page, b
     animations: "disabled",
     fullPage: true,
   });
+
+  // Events: a goal "amount by a month", then finish (archive), repeat and restore.
+  const today = new Date();
+  const inTwoMonths = new Date(today.getFullYear(), today.getMonth() + 2, 1);
+  const goalMonth = `${inTwoMonths.getFullYear()}-${String(inTwoMonths.getMonth() + 1).padStart(2, "0")}`;
+  await page.getByRole("button", { name: "Dodaj kategorię" }).click();
+  await page.getByLabel("Nazwa kategorii").fill("Wigilia 2026");
+  await page.getByRole("button", { name: "Zapisz" }).click();
+  await page.getByRole("button", { name: "Wigilia 2026", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Cel", exact: true }).click();
+  await page.getByRole("radio", { name: "Kwota na termin" }).click();
+  await page.getByLabel("Potrzebna kwota").fill("120000");
+  await page.getByLabel("Na kiedy (miesiąc)").fill(goalMonth);
+  await expect(page.getByText("To ok. 400,00 miesięcznie przez 3 miesiące.")).toBeVisible();
+  await page.getByRole("dialog").getByRole("button", { name: "Zapisz" }).click();
+  await expect(
+    page.getByRole("progressbar", { name: /Brakuje 400,00.*· cel 1.?200,00/ }),
+  ).toBeVisible();
+
+  await page.getByRole("button", { name: "Wigilia 2026", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Zakończ i archiwizuj" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Archiwizuj" }).click();
+  await expect(page.getByRole("listitem").filter({ hasText: "Wigilia 2026" })).toHaveCount(0);
+  await page.goto(`${budgetUrl}/settings/archive`);
+  const archivedEvent = page.getByRole("listitem").filter({ hasText: "Wigilia 2026" });
+  await expect(archivedEvent).toContainText("0 transakcji");
+  await archivedEvent.getByRole("button", { name: "Powtórz" }).click();
+  await expect(page.getByLabel("Nazwa kategorii")).toHaveValue("Wigilia 2027");
+  await page.getByRole("dialog").getByRole("button", { name: "Powtórz" }).click();
+  await archivedEvent.getByRole("button", { name: "Przywróć" }).click();
+  await expect(page.getByText("Archiwum jest puste.", { exact: false })).toBeVisible();
+  await page.goto(budgetUrl);
+  await expect(page.getByRole("listitem").filter({ hasText: "Wigilia 2026" })).toHaveCount(1);
+  await expect(page.getByRole("listitem").filter({ hasText: "Wigilia 2027" })).toHaveCount(1);
 
   // Reports exclude internal transfers. Audit is available under mobile More.
   await page.getByRole("link", { name: "Raporty" }).click();

@@ -39,3 +39,10 @@ export function currentMonth(now: Date = new Date()): Month {
 export function monthRange(value: string): { start: string; end: string } {
   return { start: `${value}-01`, end: `${addMonths(value, 1)}-01` };
 }
+
+/** Whole months from a to b (b − a); negative when b is earlier. */
+export function monthsBetween(a: string, b: string): number {
+  const x = parseMonth(a);
+  const y = parseMonth(b);
+  return (y.year - x.year) * 12 + (y.month - x.month);
+}

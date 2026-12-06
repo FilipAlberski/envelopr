@@ -10,6 +10,7 @@ import {
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
+  Archive,
   Check,
   ChevronRight,
   Eye,
@@ -35,6 +36,7 @@ import {
   ReadyToAssignDialog,
 } from "@/components/budget-assignment";
 import { BudgetSwitcher } from "@/components/budget-switcher";
+import { ArchiveCategoryDialog } from "@/components/category-archive";
 import { CategoryGoalDialog, GoalProgress } from "@/components/category-goal";
 import { MobileBar } from "@/components/mobile-bar";
 import { Money } from "@/components/money";
@@ -268,11 +270,11 @@ function MobileCategoryRow({
       >
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm font-medium">{category.name}</span>
-          {category.monthlyGoal && value && (
+          {value?.goal != null && value.goal > 0 && (
             <progress
               className="mt-1 block h-1 w-full accent-primary"
-              max={category.monthlyGoal}
-              value={Math.min(category.monthlyGoal, Math.max(0, value.assigned))}
+              max={value.goal}
+              value={Math.min(value.goal, Math.max(0, value.assigned))}
               aria-hidden="true"
             />
           )}
@@ -308,11 +310,12 @@ function MobileCategoryRow({
             <span className="text-muted-foreground">{activityLabel}</span>
             <Money budgetId={budgetId} value={spent} className="pr-1.5 text-right" />
           </div>
-          {category.monthlyGoal && (
+          {value.goal !== null && (
             <GoalProgress
               budgetId={budgetId}
-              goal={category.monthlyGoal}
+              goal={value.goal}
               assigned={value.assigned}
+              category={category}
             />
           )}
           {canEdit && (
@@ -499,7 +502,12 @@ type Dialog =
 export function BudgetOverviewPage({ budgetId }: { budgetId: string }) {
   const { t } = useTranslation();
   const { data: budget } = useSuspenseQuery(budgetQuery(budgetId));
-  const { data: groups } = useSuspenseQuery(categoriesQuery(budgetId));
+  const { data: allGroups } = useSuspenseQuery(categoriesQuery(budgetId));
+  // Finished events live in the archive (budget settings), not in the budget.
+  const groups = allGroups.map((group) => ({
+    ...group,
+    categories: group.categories.filter((category) => !category.archivedAt),
+  }));
   const { data: accounts } = useSuspenseQuery(accountsQuery(budgetId));
   const [{ month, direction }, setPeriod] = useState({
     month: currentMonth(),
@@ -516,6 +524,7 @@ export function BudgetOverviewPage({ budgetId }: { budgetId: string }) {
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [deleting, setDeleting] = useState<CategoryDto | null>(null);
   const [goal, setGoal] = useState<CategoryDto | null>(null);
+  const [archiving, setArchiving] = useState<CategoryDto | null>(null);
   const [dragging, setDragging] = useState<string | null>(null);
   const [showHidden, setShowHidden] = useState(false);
   const { canEdit } = budgetPermissions(budget.role);
@@ -534,12 +543,12 @@ export function BudgetOverviewPage({ budgetId }: { budgetId: string }) {
   useHotkey(
     "ArrowLeft",
     () => changeMonth(-1),
-    !moveFrom && !coverFor && !fixingReady && !dialog && !deleting && !goal,
+    !moveFrom && !coverFor && !fixingReady && !dialog && !deleting && !goal && !archiving,
   );
   useHotkey(
     "ArrowRight",
     () => changeMonth(1),
-    !moveFrom && !coverFor && !fixingReady && !dialog && !deleting && !goal,
+    !moveFrom && !coverFor && !fixingReady && !dialog && !deleting && !goal && !archiving,
   );
 
   async function saveAssignments(changes: UpdateAssignmentsInput) {
@@ -932,6 +941,9 @@ export function BudgetOverviewPage({ budgetId }: { budgetId: string }) {
                               </DropdownMenuSubContent>
                             </DropdownMenuSub>
                           )}
+                          <DropdownMenuItem onSelect={() => setArchiving(category)}>
+                            <Archive /> {t("archive.action")}
+                          </DropdownMenuItem>
                           <DropdownMenuSeparator />
                           <DropdownMenuItem
                             className="text-destructive focus:text-destructive"
@@ -1059,11 +1071,12 @@ export function BudgetOverviewPage({ budgetId }: { budgetId: string }) {
                         <span />
                       )}
                       {menu}
-                      {category.monthlyGoal && categoryMonth && (
+                      {categoryMonth && categoryMonth.goal !== null && (
                         <GoalProgress
                           budgetId={budgetId}
-                          goal={category.monthlyGoal}
+                          goal={categoryMonth.goal}
                           assigned={categoryMonth.assigned}
+                          category={category}
                         />
                       )}
                     </li>
@@ -1140,9 +1153,9 @@ export function BudgetOverviewPage({ budgetId }: { budgetId: string }) {
           category={goal}
           currency={budget.currency}
           onClose={() => setGoal(null)}
-          onApply={async (monthlyGoal) => {
+          onApply={async (change) => {
             try {
-              await mutations.updateCategory.mutateAsync({ id: goal.id, monthlyGoal });
+              await mutations.updateCategory.mutateAsync({ id: goal.id, ...change });
               setGoal(null);
             } catch (err) {
               toast.error(errorMessage(err, t("common.error")));
@@ -1202,6 +1215,17 @@ export function BudgetOverviewPage({ budgetId }: { budgetId: string }) {
             : Promise.resolve()
         }
       />
+      {archiving && (
+        <ArchiveCategoryDialog
+          key={archiving.id}
+          budgetId={budgetId}
+          category={archiving}
+          groups={groups}
+          month={month}
+          available={monthly?.categories[archiving.id]?.available ?? 0}
+          onClose={() => setArchiving(null)}
+        />
+      )}
       <DeleteCategoryDialog
         key={deleting?.id ?? "none"}
         budgetId={budgetId}

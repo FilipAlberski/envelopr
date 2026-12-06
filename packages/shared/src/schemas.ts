@@ -142,16 +142,37 @@ export const updateCategoryGroupSchema = z.object({
   sortOrder: sortOrderSchema.optional(),
 });
 export const createCategorySchema = z.object({ groupId: idSchema, name: categoryNameSchema });
-export const updateCategorySchema = z.object({
-  name: categoryNameSchema.optional(),
-  groupId: idSchema.optional(),
-  hidden: z.boolean().optional(),
-  sortOrder: sortOrderSchema.optional(),
-  note: noteSchema.optional(),
-  monthlyGoal: moneySchema
-    .refine((amount) => amount > 0, "Cel musi być większy od zera")
-    .nullable()
-    .optional(),
+export const updateCategorySchema = z
+  .object({
+    name: categoryNameSchema.optional(),
+    groupId: idSchema.optional(),
+    hidden: z.boolean().optional(),
+    sortOrder: sortOrderSchema.optional(),
+    note: noteSchema.optional(),
+    monthlyGoal: moneySchema
+      .refine((amount) => amount > 0, "Cel musi być większy od zera")
+      .nullable()
+      .optional(),
+    goalTarget: moneySchema
+      .refine((amount) => amount > 0, "Cel musi być większy od zera")
+      .nullable()
+      .optional(),
+    goalMonth: monthSchema.nullable().optional(),
+  })
+  .refine(
+    // Amount and month always come together: both set, or both null to remove the goal.
+    (input) =>
+      (input.goalTarget === undefined && input.goalMonth === undefined) ||
+      (input.goalTarget !== undefined &&
+        input.goalMonth !== undefined &&
+        (input.goalTarget === null) === (input.goalMonth === null)),
+    { path: ["goalMonth"], message: "Podaj kwotę i termin celu" },
+  );
+export const archiveCategorySchema = z.object({
+  /** The month whose leftover is released (the one the person is looking at). */
+  month: monthSchema,
+  /** Where the leftover goes; null returns it to Ready to Assign. */
+  moveTo: idSchema.nullable().optional(),
 });
 export const deleteCategorySchema = z.object({
   /** Move existing transactions to this category; when absent they become uncategorised. */

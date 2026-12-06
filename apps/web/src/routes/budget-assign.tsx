@@ -23,7 +23,7 @@ import { MonthSwitcher } from "@/components/month-switcher";
 import { Button } from "@/components/ui/button";
 import { useHotkey } from "@/hooks/use-hotkey";
 import { ApiError, errorMessage } from "@/lib/api";
-import { useMoney } from "@/lib/ledger";
+import { formatMonthLabel, useMoney } from "@/lib/ledger";
 import {
   budgetMonthQuery,
   budgetQuery,
@@ -64,7 +64,7 @@ function quickActions(
   const last = (id: string) => previous?.categories[id];
   return [
     build("overspent", (_, m) => (m.available < 0 ? m.assigned - m.available : m.assigned)),
-    build("goals", (c, m) => Math.max(m.assigned, c.monthlyGoal ?? 0)),
+    build("goals", (_, m) => Math.max(m.assigned, m.goal ?? 0)),
     build("lastAssigned", (c, m) =>
       m.assigned === 0 ? Math.max(0, last(c.id)?.assigned ?? 0) : m.assigned,
     ),
@@ -328,8 +328,14 @@ export function BudgetAssignPage({
                   const last = previous?.categories[category.id];
                   const carried = value ? value.available - value.assigned - value.activity : 0;
                   const hints = [
-                    category.monthlyGoal
-                      ? t("assign.goal", { amount: format(category.monthlyGoal) })
+                    value?.goal
+                      ? category.goalMonth
+                        ? t("assign.goalBy", {
+                            amount: format(value.goal),
+                            target: format(category.goalTarget ?? 0),
+                            month: formatMonthLabel(category.goalMonth),
+                          })
+                        : t("assign.goal", { amount: format(value.goal) })
                       : null,
                     carried !== 0 ? t("assign.carried", { amount: format(carried) }) : null,
                     last && (last.assigned !== 0 || last.activity !== 0)

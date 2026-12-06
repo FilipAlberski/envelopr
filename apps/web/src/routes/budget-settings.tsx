@@ -14,6 +14,7 @@ import { toast } from "sonner";
 import { AssistantBudgetCard } from "@/components/assistant-settings";
 import { BudgetAudit } from "@/components/budget-audit";
 import { BudgetData } from "@/components/budget-data";
+import { CategoryArchive } from "@/components/category-archive";
 import { MobileBar } from "@/components/mobile-bar";
 import { PageHeader } from "@/components/page-header";
 import { ScheduledTransactions } from "@/components/scheduled-transactions";
@@ -340,7 +341,14 @@ function DangerZone({
   );
 }
 
-export const SETTINGS_SECTIONS = ["general", "members", "schedules", "data", "history"] as const;
+export const SETTINGS_SECTIONS = [
+  "general",
+  "members",
+  "schedules",
+  "archive",
+  "data",
+  "history",
+] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 /**
@@ -448,6 +456,9 @@ export function BudgetSettingsPage({
             currency={budget.currency}
             canEdit={perms.canEdit}
           />
+        )}
+        {show("archive") && (
+          <CategoryArchive budgetId={budgetId} canEdit={perms.canEdit} hideTitle={!!section} />
         )}
         {show("history") && <BudgetAudit budgetId={budgetId} />}
         {/* Destructive actions last, away from everyday settings. */}

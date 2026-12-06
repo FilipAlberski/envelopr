@@ -50,6 +50,13 @@
       "when": 1796556497559,
       "tag": "0006_assistant",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796562686532,
+      "tag": "0007_category_goals_archive",
+      "breakpoints": true
     }
   ]
 }

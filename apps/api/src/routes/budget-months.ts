@@ -4,6 +4,7 @@ import {
   type BudgetMonthEntry,
   bulkAssignmentsSchema,
   calculateBudgetMonth,
+  goalForMonth,
   monthRange,
   monthSchema,
   updateAssignmentsSchema,
@@ -20,11 +21,22 @@ import { badRequest, conflict, notFound } from "../lib/errors.ts";
 import { categoryActivity } from "../services/category-activity.ts";
 import { addCreditActivity } from "../services/credit-activity.ts";
 
-async function loadMonth(db: DbOrTx, budgetId: string, month: string): Promise<BudgetMonthDto> {
+export async function loadMonth(
+  db: DbOrTx,
+  budgetId: string,
+  month: string,
+): Promise<BudgetMonthDto> {
   const endDate = monthRange(month).end;
   const [cats, assignments, activity] = await Promise.all([
     db
-      .select({ id: categories.id, kind: categories.systemKind, card: categories.paymentAccountId })
+      .select({
+        id: categories.id,
+        kind: categories.systemKind,
+        card: categories.paymentAccountId,
+        monthlyGoal: categories.monthlyGoal,
+        goalTarget: categories.goalTarget,
+        goalMonth: categories.goalMonth,
+      })
       .from(categories)
       .where(eq(categories.budgetId, budgetId)),
     db
@@ -64,9 +76,13 @@ async function loadMonth(db: DbOrTx, budgetId: string, month: string): Promise<B
     return value;
   }
   const versions = new Map<string, string>();
+  const assignedBefore = new Map<string, number>();
   for (const row of assignments) {
     entry(row.categoryId, row.month).assigned = row.assigned;
     if (row.month === month) versions.set(row.categoryId, row.version);
+    if (row.month < month) {
+      assignedBefore.set(row.categoryId, (assignedBefore.get(row.categoryId) ?? 0) + row.assigned);
+    }
   }
   for (const row of activity.flat()) {
     if (row.categoryId) entry(row.categoryId, row.month).activity += row.amount;
@@ -84,11 +100,12 @@ async function loadMonth(db: DbOrTx, budgetId: string, month: string): Promise<B
     categories: Object.fromEntries(
       cats
         .filter((cat) => !cat.kind)
-        .map(({ id }) => [
-          id,
+        .map((cat) => [
+          cat.id,
           {
-            ...(result.categories[id] ?? { assigned: 0, activity: 0, available: 0 }),
-            version: versions.get(id) ?? null,
+            ...(result.categories[cat.id] ?? { assigned: 0, activity: 0, available: 0 }),
+            version: versions.get(cat.id) ?? null,
+            goal: goalForMonth(cat, month, assignedBefore.get(cat.id) ?? 0),
           },
         ]),
     ),

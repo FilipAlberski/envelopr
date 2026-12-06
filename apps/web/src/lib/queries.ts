@@ -1,6 +1,7 @@
 import type {
   AccountDto,
   AddMemberInput,
+  ArchivedCategoryDto,
   AssistantApplyResultDto,
   AssistantConfigDto,
   AssistantConfigInput,
@@ -54,6 +55,7 @@ export const queryKeys = {
   members: (id: string) => ["budgets", id, "members"] as const,
   accounts: (id: string) => ["budgets", id, "accounts"] as const,
   categories: (id: string) => ["budgets", id, "categories"] as const,
+  archivedCategories: (id: string) => ["budgets", id, "archived-categories"] as const,
   payees: (id: string) => ["budgets", id, "payees"] as const,
   transactions: (id: string, filters?: TransactionFilters) =>
     filters
@@ -471,6 +473,7 @@ function useCategoriesMutation<TVars>(
     mutationFn: fn,
     onSuccess: (groups) => {
       qc.setQueryData(queryKeys.categories(budgetId), groups);
+      void qc.invalidateQueries({ queryKey: queryKeys.archivedCategories(budgetId) });
       // Deleting with reassignment moves transactions between categories.
       void qc.invalidateQueries({ queryKey: queryKeys.transactions(budgetId) });
       void qc.invalidateQueries({ queryKey: queryKeys.activity(budgetId) });
@@ -513,8 +516,18 @@ export const useCategoryMutations = (budgetId: string) => {
         hidden?: boolean;
         groupId?: string;
         monthlyGoal?: number | null;
+        goalTarget?: number | null;
+        goalMonth?: string | null;
         sortOrder?: number;
       }) => api<CategoryGroupDto[]>(`${base}/categories/${id}`, { method: "PATCH", body }),
+    ),
+    archiveCategory: useCategoriesMutation(
+      budgetId,
+      ({ id, ...body }: { id: string; month: string; moveTo: string | null }) =>
+        api<CategoryGroupDto[]>(`${base}/categories/${id}/archive`, { method: "POST", body }),
+    ),
+    unarchiveCategory: useCategoriesMutation(budgetId, (id: string) =>
+      api<CategoryGroupDto[]>(`${base}/categories/${id}/unarchive`, { method: "POST" }),
     ),
     deleteCategory: useCategoriesMutation(
       budgetId,
@@ -526,6 +539,12 @@ export const useCategoryMutations = (budgetId: string) => {
     ),
   };
 };
+
+export const archivedCategoriesQuery = (budgetId: string) =>
+  queryOptions({
+    queryKey: queryKeys.archivedCategories(budgetId),
+    queryFn: () => api<ArchivedCategoryDto[]>(`/api/budgets/${budgetId}/categories/archived`),
+  });
 
 export const inviteLink = (token: string) =>
   `${window.location.origin}/register?invite=${encodeURIComponent(token)}`;

@@ -78,6 +78,25 @@ export interface CategoryDto {
   systemKind: CategorySystemKind | null;
   paymentAccountId: string | null;
   monthlyGoal: number | null;
+  /** A total to reach by goalMonth ("YYYY-MM"); set instead of monthlyGoal. */
+  goalTarget: number | null;
+  goalMonth: string | null;
+  /** Set for finished events: hidden everywhere except reports and the archive. */
+  archivedAt: string | null;
+}
+
+export interface ArchivedCategoryDto {
+  id: string;
+  name: string;
+  groupName: string;
+  archivedAt: string;
+  /** Everything ever assigned to the category. */
+  assigned: number;
+  /** Money spent (positive), over all transactions in the category. */
+  spent: number;
+  transactionCount: number;
+  firstDate: string | null;
+  lastDate: string | null;
 }
 
 export interface CategoryGroupDto {
@@ -145,7 +164,14 @@ export interface BudgetMonthDto {
   assignedInFuture: number;
   categories: Record<
     string,
-    { assigned: number; activity: number; available: number; version: string | null }
+    {
+      assigned: number;
+      activity: number;
+      available: number;
+      version: string | null;
+      /** What the goal asks to assign this month (monthly or "target by month"), or null. */
+      goal: number | null;
+    }
   >;
 }
 

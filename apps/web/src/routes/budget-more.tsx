@@ -3,6 +3,7 @@ import { budgetPermissions } from "@envelopr/shared";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { Link, type LinkProps } from "@tanstack/react-router";
 import {
+  Archive,
   ArrowLeftRight,
   ChartPie,
   ChevronRight,
@@ -145,6 +146,12 @@ export function BudgetMorePage({ budgetId }: { budgetId: string }) {
           link={{ to: "/budgets/$budgetId/reports", params }}
         />
         <Item icon={Repeat} label={t("more.items.schedules")} link={section("schedules")} />
+        <Item
+          icon={Archive}
+          label={t("more.items.archive")}
+          hint={t("archive.moreHint")}
+          link={section("archive")}
+        />
         <Item icon={ArrowLeftRight} label={t("more.items.data")} link={section("data")} />
         <Item icon={History} label={t("more.items.history")} link={section("history")} />
         <Item

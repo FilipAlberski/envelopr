@@ -153,19 +153,26 @@ const tools = [
             id: g.id,
             name: g.name,
             ...(g.hidden ? { hidden: true } : {}),
-            categories: g.categories.map((c) => {
-              const row = budgetMonth.categories[c.id];
-              return {
-                id: c.id,
-                name: c.name,
-                ...(c.hidden ? { hidden: true } : {}),
-                ...(c.paymentAccountId ? { creditCardPayment: true } : {}),
-                assigned: money(row?.assigned ?? 0),
-                activity: money(row?.activity ?? 0),
-                available: money(row?.available ?? 0),
-                ...(c.monthlyGoal ? { monthlyGoal: money(c.monthlyGoal) } : {}),
-              };
-            }),
+            // Archived categories are finished events: not part of the budget any more.
+            categories: g.categories
+              .filter((c) => !c.archivedAt)
+              .map((c) => {
+                const row = budgetMonth.categories[c.id];
+                return {
+                  id: c.id,
+                  name: c.name,
+                  ...(c.hidden ? { hidden: true } : {}),
+                  ...(c.paymentAccountId ? { creditCardPayment: true } : {}),
+                  assigned: money(row?.assigned ?? 0),
+                  activity: money(row?.activity ?? 0),
+                  available: money(row?.available ?? 0),
+                  ...(c.monthlyGoal ? { monthlyGoal: money(c.monthlyGoal) } : {}),
+                  ...(c.goalTarget && c.goalMonth
+                    ? { goalTarget: money(c.goalTarget), goalMonth: c.goalMonth }
+                    : {}),
+                  ...(row?.goal ? { goalThisMonth: money(row.goal) } : {}),
+                };
+              }),
           })),
       };
     },

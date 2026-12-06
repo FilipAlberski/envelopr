@@ -1,4 +1,6 @@
 import {
+  type ArchivedCategoryDto,
+  archiveCategorySchema,
   type CategoryGroupDto,
   type CategorySystemKind,
   createCategoryGroupSchema,
@@ -11,7 +13,7 @@ import {
   updateCategoryGroupSchema,
   updateCategorySchema,
 } from "@envelopr/shared";
-import { and, asc, count, eq, gte, isNull, lt, max, sql } from "drizzle-orm";
+import { and, asc, count, eq, gt, gte, isNotNull, isNull, lt, max, ne, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import type { AppDeps } from "../context.ts";
 import type { DbOrTx } from "../db/index.ts";
@@ -19,6 +21,7 @@ import {
   accounts,
   categories,
   categoryGroups,
+  categoryMonths,
   schedules,
   subtransactions,
   transactions,
@@ -28,6 +31,7 @@ import { audit } from "../lib/audit.ts";
 import { badRequest, conflict, notFound } from "../lib/errors.ts";
 
 import { categoryActivity } from "../services/category-activity.ts";
+import { loadMonth, writeAssignments } from "./budget-months.ts";
 
 type BudgetParams = { Params: { budgetId: string } };
 type GroupParams = { Params: { budgetId: string; groupId: string } };
@@ -68,6 +72,9 @@ export async function listCategoryGroups(
         systemKind: c.systemKind as CategorySystemKind | null,
         paymentAccountId: c.paymentAccountId,
         monthlyGoal: c.monthlyGoal,
+        goalTarget: c.goalTarget,
+        goalMonth: c.goalMonth,
+        archivedAt: c.archivedAt?.toISOString() ?? null,
       })),
   }));
 }
@@ -303,8 +310,12 @@ export async function categoryRoutes(app: FastifyInstance, deps: AppDeps & { gua
         const target = await loadGroup(budgetId, input.groupId);
         if (target.isSystem) throw badRequest("Do tej grupy nie można przenosić kategorii");
       }
+      // One kind of goal at a time: setting one clears the other.
+      const set = { ...input };
+      if (input.monthlyGoal) Object.assign(set, { goalTarget: null, goalMonth: null });
+      if (input.goalTarget) set.monthlyGoal = null;
       await db.transaction(async (tx) => {
-        await tx.update(categories).set(input).where(eq(categories.id, category.id));
+        await tx.update(categories).set(set).where(eq(categories.id, category.id));
         await audit(tx, {
           budgetId,
           // biome-ignore lint/style/noNonNullAssertion: guaranteed by guard
@@ -362,6 +373,184 @@ export async function categoryRoutes(app: FastifyInstance, deps: AppDeps & { gua
         });
       });
       return listCategoryGroups(db, budgetId);
+    },
+  );
+
+  // --- Archive (finished events) ----------------------------------------------
+
+  app.post<CategoryParams>(
+    `${base}/categories/:categoryId/archive`,
+    { preHandler: editor },
+    async (request) => {
+      const input = archiveCategorySchema.parse(request.body ?? {});
+      // biome-ignore lint/style/noNonNullAssertion: guaranteed by guard
+      const budgetId = request.budget!.id;
+      const category = await loadCategory(budgetId, request.params.categoryId);
+      if (category.systemKind || category.paymentAccountId)
+        throw badRequest("Tej kategorii nie można archiwizować");
+      if (category.archivedAt) throw badRequest("Kategoria jest już w archiwum");
+      const moveTo = input.moveTo ?? null;
+      if (moveTo) {
+        if (moveTo === category.id) throw badRequest("Wybierz inną kategorię");
+        const target = await loadCategory(budgetId, moveTo);
+        if (target.systemKind || target.paymentAccountId || target.archivedAt)
+          throw badRequest("Wybierz zwykłą kategorię");
+      }
+      await db.transaction(async (tx) => {
+        await tx
+          .select({ id: categories.id })
+          .from(categories)
+          .where(eq(categories.budgetId, budgetId))
+          .orderBy(categories.id)
+          .for("update");
+        // Money planned for later months goes back to Ready to Assign.
+        const future = await tx
+          .select({ month: categoryMonths.month })
+          .from(categoryMonths)
+          .where(
+            and(
+              eq(categoryMonths.categoryId, category.id),
+              gt(categoryMonths.month, input.month),
+              ne(categoryMonths.assigned, 0),
+            ),
+          );
+        for (const row of future) {
+          await writeAssignments(tx, row.month, [
+            { categoryId: category.id, assigned: 0, version: null },
+          ]);
+        }
+        const month = await loadMonth(tx, budgetId, input.month);
+        const own = month.categories[category.id];
+        const left = own?.available ?? 0;
+        if (left < 0) {
+          throw conflict(
+            "Kategoria ma przekroczenie. Najpierw je pokryj, potem zarchiwizuj.",
+            "overspent",
+          );
+        }
+        if (left > 0) {
+          const changes = [{ categoryId: category.id, assigned: (own?.assigned ?? 0) - left }];
+          if (moveTo) {
+            changes.push({
+              categoryId: moveTo,
+              assigned: (month.categories[moveTo]?.assigned ?? 0) + left,
+            });
+          }
+          await writeAssignments(
+            tx,
+            input.month,
+            changes.map((change) => ({ ...change, version: null })),
+          );
+        }
+        await tx
+          .update(categories)
+          .set({ archivedAt: new Date(), hidden: true })
+          .where(eq(categories.id, category.id));
+        await audit(tx, {
+          budgetId,
+          // biome-ignore lint/style/noNonNullAssertion: guaranteed by guard
+          userId: request.user!.id,
+          action: "category.archive",
+          entityType: "category",
+          entityId: category.id,
+          data: { name: category.name, month: input.month, released: left, moveTo },
+        });
+      });
+      return listCategoryGroups(db, budgetId);
+    },
+  );
+
+  app.post<CategoryParams>(
+    `${base}/categories/:categoryId/unarchive`,
+    { preHandler: editor },
+    async (request) => {
+      // biome-ignore lint/style/noNonNullAssertion: guaranteed by guard
+      const budgetId = request.budget!.id;
+      const category = await loadCategory(budgetId, request.params.categoryId);
+      if (!category.archivedAt) throw badRequest("Kategoria nie jest w archiwum");
+      await db.transaction(async (tx) => {
+        await tx
+          .update(categories)
+          .set({ archivedAt: null, hidden: false })
+          .where(eq(categories.id, category.id));
+        await audit(tx, {
+          budgetId,
+          // biome-ignore lint/style/noNonNullAssertion: guaranteed by guard
+          userId: request.user!.id,
+          action: "category.unarchive",
+          entityType: "category",
+          entityId: category.id,
+          data: { name: category.name },
+        });
+      });
+      return listCategoryGroups(db, budgetId);
+    },
+  );
+
+  app.get<BudgetParams>(
+    `${base}/categories/archived`,
+    { preHandler: viewer },
+    async (request): Promise<ArchivedCategoryDto[]> => {
+      // biome-ignore lint/style/noNonNullAssertion: guaranteed by guard
+      const budgetId = request.budget!.id;
+      const rows = await db
+        .select({
+          id: categories.id,
+          name: categories.name,
+          groupName: categoryGroups.name,
+          archivedAt: categories.archivedAt,
+          assigned: sql<string>`coalesce((
+            select sum(m.assigned) from ${categoryMonths} m where m.category_id = ${categories.id}
+          ), 0)`,
+          spent: sql<string>`coalesce((
+            select -sum(a.amount) from (
+              select t.amount from ${transactions} t where t.category_id = ${categories.id}
+              union all
+              select s.amount from ${subtransactions} s where s.category_id = ${categories.id}
+            ) a
+          ), 0)`,
+          transactionCount: sql<string>`(
+            select count(*) from (
+              select t.id from ${transactions} t where t.category_id = ${categories.id}
+              union all
+              select s.id from ${subtransactions} s where s.category_id = ${categories.id}
+            ) a
+          )`,
+          firstDate: sql<string | null>`(
+            select min(d) from (
+              select t.date d from ${transactions} t where t.category_id = ${categories.id}
+              union all
+              select t.date from ${subtransactions} s
+                join ${transactions} t on t.id = s.transaction_id
+                where s.category_id = ${categories.id}
+            ) a
+          )`,
+          lastDate: sql<string | null>`(
+            select max(d) from (
+              select t.date d from ${transactions} t where t.category_id = ${categories.id}
+              union all
+              select t.date from ${subtransactions} s
+                join ${transactions} t on t.id = s.transaction_id
+                where s.category_id = ${categories.id}
+            ) a
+          )`,
+        })
+        .from(categories)
+        .innerJoin(categoryGroups, eq(categoryGroups.id, categories.groupId))
+        .where(and(eq(categories.budgetId, budgetId), isNotNull(categories.archivedAt)))
+        .orderBy(sql`${categories.archivedAt} desc`);
+      return rows.map((row) => ({
+        id: row.id,
+        name: row.name,
+        groupName: row.groupName,
+        // biome-ignore lint/style/noNonNullAssertion: filtered by the query
+        archivedAt: row.archivedAt!.toISOString(),
+        assigned: Number(row.assigned),
+        spent: Number(row.spent),
+        transactionCount: Number(row.transactionCount),
+        firstDate: row.firstDate ? String(row.firstDate).slice(0, 10) : null,
+        lastDate: row.lastDate ? String(row.lastDate).slice(0, 10) : null,
+      }));
     },
   );
 
