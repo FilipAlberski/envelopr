@@ -13,7 +13,7 @@ import {
   updateCategoryGroupSchema,
   updateCategorySchema,
 } from "@envelopr/shared";
-import { and, asc, count, eq, gt, gte, isNotNull, isNull, lt, max, ne, sql } from "drizzle-orm";
+import { and, asc, count, eq, gte, isNotNull, isNull, lt, max, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import type { AppDeps } from "../context.ts";
 import type { DbOrTx } from "../db/index.ts";
@@ -29,9 +29,8 @@ import {
 import type { Guards } from "../guards.ts";
 import { audit } from "../lib/audit.ts";
 import { badRequest, conflict, notFound } from "../lib/errors.ts";
-
+import { archiveCategory } from "../services/archive.ts";
 import { categoryActivity } from "../services/category-activity.ts";
-import { loadMonth, writeAssignments } from "./budget-months.ts";
 
 type BudgetParams = { Params: { budgetId: string } };
 type GroupParams = { Params: { budgetId: string; groupId: string } };
@@ -403,49 +402,7 @@ export async function categoryRoutes(app: FastifyInstance, deps: AppDeps & { gua
           .where(eq(categories.budgetId, budgetId))
           .orderBy(categories.id)
           .for("update");
-        // Money planned for later months goes back to Ready to Assign.
-        const future = await tx
-          .select({ month: categoryMonths.month })
-          .from(categoryMonths)
-          .where(
-            and(
-              eq(categoryMonths.categoryId, category.id),
-              gt(categoryMonths.month, input.month),
-              ne(categoryMonths.assigned, 0),
-            ),
-          );
-        for (const row of future) {
-          await writeAssignments(tx, row.month, [
-            { categoryId: category.id, assigned: 0, version: null },
-          ]);
-        }
-        const month = await loadMonth(tx, budgetId, input.month);
-        const own = month.categories[category.id];
-        const left = own?.available ?? 0;
-        if (left < 0) {
-          throw conflict(
-            "Kategoria ma przekroczenie. Najpierw je pokryj, potem zarchiwizuj.",
-            "overspent",
-          );
-        }
-        if (left > 0) {
-          const changes = [{ categoryId: category.id, assigned: (own?.assigned ?? 0) - left }];
-          if (moveTo) {
-            changes.push({
-              categoryId: moveTo,
-              assigned: (month.categories[moveTo]?.assigned ?? 0) + left,
-            });
-          }
-          await writeAssignments(
-            tx,
-            input.month,
-            changes.map((change) => ({ ...change, version: null })),
-          );
-        }
-        await tx
-          .update(categories)
-          .set({ archivedAt: new Date(), hidden: true })
-          .where(eq(categories.id, category.id));
+        const { released } = await archiveCategory(tx, budgetId, category.id, input.month, moveTo);
         await audit(tx, {
           budgetId,
           // biome-ignore lint/style/noNonNullAssertion: guaranteed by guard
@@ -453,7 +410,7 @@ export async function categoryRoutes(app: FastifyInstance, deps: AppDeps & { gua
           action: "category.archive",
           entityType: "category",
           entityId: category.id,
-          data: { name: category.name, month: input.month, released: left, moveTo },
+          data: { name: category.name, month: input.month, released, moveTo },
         });
       });
       return listCategoryGroups(db, budgetId);

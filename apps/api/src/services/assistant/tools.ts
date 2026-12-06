@@ -174,6 +174,12 @@ const tools = [
                 };
               }),
           })),
+        // Finished events, out of the budget; categoryChanges with restore brings one back.
+        archivedCategories: groups.flatMap((g) =>
+          g.categories
+            .filter((c) => c.archivedAt)
+            .map((c) => ({ id: c.id, name: c.name, group: g.name })),
+        ),
       };
     },
   }),
@@ -472,7 +478,8 @@ const tools = [
     write: true,
     description:
       "Propose setting up or reorganising the budget in one card: new category groups and " +
-      "categories, renaming, moving between groups, hiding/showing, monthly goals, and assigned " +
+      "categories, renaming, moving between groups, hiding/showing, goals (monthly, or a total " +
+      "by a month), finishing (archiving) or restoring event categories, and assigned " +
       "amounts in one or more months (e.g. saving for a goal over several months). New groups " +
       'and categories get a short ref (e.g. "g1", "c1") that later entries use instead of ' +
       "an id. Categories are never deleted: hide them instead. Nothing is saved until the user " +
@@ -493,6 +500,10 @@ const tools = [
             monthlyGoal: amountField
               .optional()
               .describe('How much to assign every month, e.g. "350"'),
+            goalTarget: amountField
+              .optional()
+              .describe('Instead of monthlyGoal: total needed by goalMonth, e.g. "1500"'),
+            goalMonth: monthField.optional().describe("The month goalTarget is needed by"),
           }),
         )
         .max(60)
@@ -509,6 +520,28 @@ const tools = [
               .nullable()
               .optional()
               .describe('New monthly goal, e.g. "350"; null removes it'),
+            goalTarget: amountField
+              .nullable()
+              .optional()
+              .describe(
+                'Instead of monthlyGoal: total needed by goalMonth, e.g. "1500"; null (with goalMonth null) removes it',
+              ),
+            goalMonth: monthField.nullable().optional(),
+            archive: z
+              .boolean()
+              .optional()
+              .describe(
+                "true: finish an event or one-off category (e.g. after Christmas): it leaves the " +
+                  "budget, stays in reports. Its money left this month goes to leftoverTo or " +
+                  "Ready to Assign; later months' assignments go back to Ready to Assign. false: " +
+                  "restore an archived category (ids in get_budget_overview.archivedCategories).",
+              ),
+            leftoverTo: idField
+              .nullable()
+              .optional()
+              .describe(
+                "With archive: true, a category for the leftover; omit for Ready to Assign",
+              ),
           }),
         )
         .max(100)
@@ -565,6 +598,22 @@ const tools = [
         if (!group || group.isSystem) throw new ToolError(`${where}: unknown group id`);
         return group.name;
       };
+      /** A goal "total by a month": both fields or neither; null + null removes it. */
+      const datedGoal = (
+        target: string | null | undefined,
+        month: string | null | undefined,
+        where: string,
+      ) => {
+        if (target === undefined && month === undefined) return undefined;
+        if (target === null && month === null) return { goalTarget: null, goalMonth: null };
+        if (!target || !month) {
+          throw new ToolError(`${where}: give goalTarget and goalMonth together`);
+        }
+        if (month < ctx.month) throw new ToolError(`${where}: goalMonth is in the past`);
+        const minor = goal(target, `${where}.goalTarget`) ?? 0;
+        return { goalTarget: minor, goalMonth: month };
+      };
+      const current = await ctx.call<BudgetMonthDto>("GET", `/months/${ctx.month}`);
       const preview: string[] = [];
 
       for (const group of newGroups) {
@@ -585,11 +634,13 @@ const tools = [
           );
         }
         const monthlyGoal = goal(category.monthlyGoal, `${where}.monthlyGoal`);
+        const dated = datedGoal(category.goalTarget, category.goalMonth, where);
         preview.push(
           `new category "${category.name}" in "${groupName}"` +
-            (monthlyGoal ? `, goal ${money(monthlyGoal)}/month` : ""),
+            (monthlyGoal ? `, goal ${money(monthlyGoal)}/month` : "") +
+            (dated?.goalTarget ? `, goal ${money(dated.goalTarget)} by ${dated.goalMonth}` : ""),
         );
-        return { ...category, monthlyGoal };
+        return { ...category, monthlyGoal, ...dated };
       });
       const categoryChanges = (input.categoryChanges ?? []).map((change, index) => {
         const where = `categoryChanges[${index}]`;
@@ -601,8 +652,57 @@ const tools = [
           checkGroup(change.groupId, change.groupRef, where);
         }
         const monthlyGoal = goal(change.monthlyGoal, `${where}.monthlyGoal`);
-        preview.push(`change "${category.name}"`);
-        return { ...change, monthlyGoal };
+        const dated = datedGoal(change.goalTarget, change.goalMonth, where);
+        const { archive, leftoverTo, ...rest } = change;
+        const details: string[] = [];
+        if (dated?.goalTarget)
+          details.push(`goal ${money(dated.goalTarget)} by ${dated.goalMonth}`);
+        let archiveChange: { month: string; moveTo: string | null; leftover: number } | undefined;
+        let restore: true | undefined;
+        if (archive === true) {
+          if (category.archivedAt) throw new ToolError(`${where}: already archived`);
+          const row = current.categories[category.id];
+          const leftover = row?.available ?? 0;
+          if (leftover < 0) {
+            throw new ToolError(
+              `${where}: "${category.name}" is overspent by ${money(-leftover)}. Cover it first ` +
+                "(propose_assignments), then archive.",
+            );
+          }
+          let moveTo: string | null = null;
+          if (leftoverTo) {
+            const target = categoryById.get(leftoverTo);
+            if (
+              !target ||
+              target.systemKind ||
+              target.paymentAccountId ||
+              target.archivedAt ||
+              target.id === category.id
+            ) {
+              throw new ToolError(`${where}: leftoverTo must be another regular category`);
+            }
+            moveTo = target.id;
+          }
+          archiveChange = { month: ctx.month, moveTo, leftover };
+          details.push(
+            `archive, leftover ${money(leftover)} → ` +
+              (moveTo ? `"${categoryById.get(moveTo)?.name}"` : "Ready to Assign"),
+          );
+        } else if (archive === false) {
+          if (!category.archivedAt) throw new ToolError(`${where}: not archived`);
+          restore = true;
+          details.push("restore from archive");
+        } else if (leftoverTo !== undefined) {
+          throw new ToolError(`${where}: leftoverTo only goes with archive: true`);
+        }
+        preview.push(`change "${category.name}"${details.length ? `: ${details.join(", ")}` : ""}`);
+        return {
+          ...rest,
+          monthlyGoal,
+          ...dated,
+          ...(archiveChange ? { archive: archiveChange } : {}),
+          ...(restore ? { restore } : {}),
+        };
       });
       for (const [index, change] of (input.groupChanges ?? []).entries()) {
         const group = groupById.get(change.groupId);

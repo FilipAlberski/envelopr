@@ -11,6 +11,7 @@ import {
 import { audit } from "../../lib/audit.ts";
 import { badRequest, conflict, notFound } from "../../lib/errors.ts";
 import { lockAssignments, writeAssignments } from "../../routes/budget-months.ts";
+import { archiveCategory } from "../archive.ts";
 
 /**
  * Applying and undoing a budget plan proposed by the assistant. The same rules as the
@@ -116,6 +117,8 @@ export async function applyBudgetPlan(
         name: category.name,
         sortOrder: state.takeOrder(groupId),
         monthlyGoal: category.monthlyGoal ?? null,
+        goalTarget: category.goalTarget ?? null,
+        goalMonth: category.goalMonth ?? null,
       })
       .returning({ id: categories.id });
     if (!row) throw new Error("Category insert returned nothing");
@@ -125,6 +128,8 @@ export async function applyBudgetPlan(
       groupId,
       name: category.name,
       monthlyGoal: category.monthlyGoal ?? null,
+      goalTarget: category.goalTarget ?? null,
+      goalMonth: category.goalMonth ?? null,
     });
   }
 
@@ -139,6 +144,7 @@ export async function applyBudgetPlan(
     await log("category_group.update", "category_group", group.id, set);
   }
 
+  const archives: { categoryId: string; name: string; month: string; moveTo: string | null }[] = [];
   for (const change of plan.categoryChanges) {
     const category = state.categories.get(change.categoryId);
     if (!category) throw notFound("Nie znaleziono kategorii");
@@ -150,12 +156,37 @@ export async function applyBudgetPlan(
       hidden: category.hidden,
       sortOrder: category.sortOrder,
       monthlyGoal: category.monthlyGoal,
+      goalTarget: category.goalTarget,
+      goalMonth: category.goalMonth as Month | null,
+      archivedAt: category.archivedAt?.toISOString() ?? null,
     });
     const set: Partial<typeof categories.$inferInsert> = defined({
       name: change.name,
       hidden: change.hidden,
       monthlyGoal: change.monthlyGoal,
+      goalTarget: change.goalTarget,
+      goalMonth: change.goalMonth,
     });
+    // One kind of goal at a time.
+    if (change.monthlyGoal) Object.assign(set, { goalTarget: null, goalMonth: null });
+    if (change.goalTarget) set.monthlyGoal = null;
+    if (change.restore) {
+      if (!category.archivedAt) throw badRequest("Kategoria nie jest w archiwum");
+      Object.assign(set, { archivedAt: null, hidden: false });
+    }
+    if (change.archive) {
+      if (category.archivedAt) throw badRequest("Kategoria jest już w archiwum");
+      const { moveTo } = change.archive;
+      if (moveTo) {
+        const target = state.categories.get(moveTo);
+        const archivedToo = plan.categoryChanges.some((c) => c.categoryId === moveTo && c.archive);
+        if (!target || isLocked(target) || target.archivedAt || archivedToo) {
+          throw badRequest("Resztę można przenieść tylko do zwykłej kategorii");
+        }
+      }
+      // After the assignments below, so the leftover is what the plan leaves behind.
+      archives.push({ categoryId: category.id, name: category.name, ...change.archive });
+    }
     if (change.groupId || change.groupRef) {
       const groupId = targetGroup(change.groupId, change.groupRef);
       if (groupId !== category.groupId) {
@@ -210,6 +241,29 @@ export async function applyBudgetPlan(
       },
     });
   }
+  const undone = new Set(undo.assignments.map((row) => `${row.categoryId}:${row.month}`));
+  for (const archive of archives) {
+    const { released, previous } = await archiveCategory(
+      tx,
+      budgetId,
+      archive.categoryId,
+      archive.month,
+      archive.moveTo,
+    );
+    for (const row of previous) {
+      // The first value seen is the one from before the plan.
+      const key = `${row.categoryId}:${row.month}`;
+      if (undone.has(key)) continue;
+      undone.add(key);
+      undo.assignments.push({ ...row, month: row.month as Month });
+    }
+    await log("category.archive", "category", archive.categoryId, {
+      name: archive.name,
+      month: archive.month,
+      released,
+      moveTo: archive.moveTo,
+    });
+  }
   return undo;
 }
 
@@ -247,7 +301,10 @@ export async function undoBudgetPlan(
   for (const row of undo.categories) {
     userCategory(row.categoryId);
     userGroup(row.groupId);
-    const { categoryId, ...set } = row;
+    const { categoryId, archivedAt, ...rest } = row;
+    // Undo data from before goals by date and the archive lack these fields: leave them.
+    const set: Partial<typeof categories.$inferInsert> = defined(rest);
+    if (archivedAt !== undefined) set.archivedAt = archivedAt ? new Date(archivedAt) : null;
     await tx.update(categories).set(set).where(eq(categories.id, categoryId));
   }
   for (const row of undo.groups) {

@@ -168,6 +168,9 @@ const budgetPlanSchema = z
           groupId: idSchema.optional(),
           groupRef: refSchema.optional(),
           monthlyGoal: goalSchema.nullable().optional(),
+          /** A total to have by goalMonth (instead of a monthly goal). */
+          goalTarget: goalSchema.optional(),
+          goalMonth: monthSchema.optional(),
         }),
       )
       .max(60),
@@ -181,6 +184,20 @@ const budgetPlanSchema = z
           hidden: z.boolean().optional(),
           /** null removes the goal. */
           monthlyGoal: goalSchema.nullable().optional(),
+          /** A total by a month; both null remove it. */
+          goalTarget: goalSchema.nullable().optional(),
+          goalMonth: monthSchema.nullable().optional(),
+          /** Finish the category (an event): leftover in `month` goes to moveTo or Ready to Assign. */
+          archive: z
+            .object({
+              month: monthSchema,
+              moveTo: idSchema.nullable(),
+              /** Available when proposed (shown on the card). */
+              leftover: minorSchema,
+            })
+            .optional(),
+          /** Bring an archived category back into the budget. */
+          restore: z.literal(true).optional(),
         }),
       )
       .max(100),
@@ -223,6 +240,18 @@ const budgetPlanSchema = z
     }
     for (const row of plan.newCategories) {
       if (!row.groupId && !row.groupRef) issue("Nowa kategoria musi mieć grupę");
+    }
+    for (const row of [...plan.newCategories, ...plan.categoryChanges]) {
+      if ((row.goalTarget === undefined) !== (row.goalMonth === undefined)) {
+        issue("Cel z terminem wymaga kwoty i miesiąca");
+      } else if ((row.goalTarget === null) !== (row.goalMonth === null)) {
+        issue("Cel z terminem wymaga kwoty i miesiąca");
+      }
+      if (row.monthlyGoal && row.goalTarget) issue("Kategoria może mieć jeden rodzaj celu");
+    }
+    for (const row of plan.categoryChanges) {
+      if (row.archive && row.restore) issue("Kategorii nie można naraz archiwizować i przywracać");
+      if (row.archive?.moveTo === row.categoryId) issue("Resztę przenieś do innej kategorii");
     }
     const unique = (ids: string[]) => new Set(ids).size === ids.length;
     if (!unique(plan.categoryChanges.map((c) => c.categoryId))) {
@@ -295,6 +324,10 @@ export const assistantUndoSchema = z.object({
         hidden: z.boolean(),
         sortOrder: z.number().int().min(0),
         monthlyGoal: goalSchema.nullable(),
+        goalTarget: goalSchema.nullable().optional(),
+        goalMonth: monthSchema.nullable().optional(),
+        /** When the category was archived before the plan (ISO), or null. */
+        archivedAt: z.string().max(40).nullable().optional(),
       }),
     )
     .max(100),

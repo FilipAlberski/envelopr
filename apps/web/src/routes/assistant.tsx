@@ -40,7 +40,7 @@ import { useQuickAdd } from "@/components/quick-add";
 import { Button } from "@/components/ui/button";
 import { ApiError, api, errorMessage } from "@/lib/api";
 import { type PreparedImage, prepareImage } from "@/lib/image";
-import { useMoney } from "@/lib/ledger";
+import { formatMonthLabel, useMoney } from "@/lib/ledger";
 import {
   accountsQuery,
   assistantStatusQuery,
@@ -348,6 +348,10 @@ function BudgetPlanList({
       : (categories.find((c) => c.id === id)?.name ?? unknown);
   const goal = (value: number | null | undefined) =>
     value ? t("assistant.proposal.goal", { amount: format(value) }) : null;
+  const datedGoal = (target: number | null | undefined, month: string | null | undefined) =>
+    target && month
+      ? t("assistant.proposal.goalBy", { amount: format(target), month: formatMonthLabel(month) })
+      : null;
 
   const structure: { key: string; label: string; detail?: string | null }[] = [
     ...plan.newGroups.map((g) => ({
@@ -357,7 +361,13 @@ function BudgetPlanList({
     ...plan.newCategories.map((c) => ({
       key: `c-${c.ref}`,
       label: t("assistant.proposal.newCategory", { name: c.name }),
-      detail: [groupName(c.groupId, c.groupRef), goal(c.monthlyGoal)].filter(Boolean).join(" · "),
+      detail: [
+        groupName(c.groupId, c.groupRef),
+        goal(c.monthlyGoal),
+        datedGoal(c.goalTarget, c.goalMonth),
+      ]
+        .filter(Boolean)
+        .join(" · "),
     })),
     ...plan.groupChanges.map((g) => {
       const current = groups.find((group) => group.id === g.groupId);
@@ -384,9 +394,18 @@ function BudgetPlanList({
             t("assistant.proposal.move", { group: groupName(c.groupId, c.groupRef) }),
           c.hidden !== undefined &&
             t(c.hidden ? "assistant.proposal.hide" : "assistant.proposal.show"),
-          c.monthlyGoal === null
+          c.monthlyGoal === null || (c.goalTarget === null && !c.monthlyGoal)
             ? t("assistant.proposal.noGoal")
             : c.monthlyGoal !== undefined && goal(c.monthlyGoal),
+          datedGoal(c.goalTarget, c.goalMonth),
+          c.archive &&
+            t("assistant.proposal.archive", {
+              amount: format(c.archive.leftover),
+              target: c.archive.moveTo
+                ? categoryName(c.archive.moveTo)
+                : t("assistant.proposal.readyToAssign"),
+            }),
+          c.restore && t("assistant.proposal.restore"),
         ]
           .filter(Boolean)
           .join(" · "),

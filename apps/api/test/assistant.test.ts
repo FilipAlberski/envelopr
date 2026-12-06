@@ -693,6 +693,105 @@ describe("budget plans", () => {
     expect(restored.categories[foodId]?.assigned).toBe(450000);
   });
 
+  async function christmas() {
+    const groupId = (await groupsNow()).find((g) => g.name === "Codzienne")?.id;
+    const all = await api<CategoryGroupDto[]>("POST", "/categories", {
+      groupId,
+      name: "Wigilia 2026",
+    });
+    const xmasId = all.flatMap((g) => g.categories).find((c) => c.name === "Wigilia 2026")?.id;
+    await api("PATCH", "/months/2026-12", [{ categoryId: xmasId, assigned: 15000, version: null }]);
+    await api("PATCH", "/months/2027-01", [{ categoryId: xmasId, assigned: 5000, version: null }]);
+    return { groupId: groupId ?? "", xmasId: xmasId ?? "" };
+  }
+
+  it("sets goals by a date, finishes an event with its leftover, and undoes it all", async () => {
+    const { groupId, xmasId } = await christmas();
+    model.steps = [
+      use("propose_budget_changes", () => ({
+        summary: "Koniec Wigilii, cele na przyszły rok",
+        newCategories: [
+          { ref: "c1", name: "Wigilia 2027", groupId, goalTarget: "1500", goalMonth: "2027-12" },
+        ],
+        categoryChanges: [
+          { categoryId: xmasId, archive: true, leftoverTo: funId },
+          { categoryId: foodId, goalTarget: "1200", goalMonth: "2027-03" },
+        ],
+      })),
+      say("Proponuję zamknąć Wigilię."),
+    ];
+    const { events } = await chat("Wigilia za nami, zamknij ją i ustaw cele");
+    const [proposal] = proposals(events);
+    const toolResult = JSON.parse(model.results[0]?.[0]?.content ?? "{}");
+    expect(toolResult.changes).toContain(
+      'change "Wigilia 2026": archive, leftover 150.00 → "Rozrywka"',
+    );
+    expect(proposal).toMatchObject({
+      kind: "budget",
+      newCategories: [{ name: "Wigilia 2027", goalTarget: 150000, goalMonth: "2027-12" }],
+      categoryChanges: [
+        { categoryId: xmasId, archive: { month: "2026-12", moveTo: funId, leftover: 15000 } },
+        { categoryId: foodId, goalTarget: 120000, goalMonth: "2027-03" },
+      ],
+    });
+
+    const result = await api<AssistantApplyResultDto>("POST", "/assistant/apply", proposal);
+    let categories = (await groupsNow()).flatMap((g) => g.categories);
+    expect(categories.find((c) => c.id === xmasId)).toMatchObject({
+      hidden: true,
+      archivedAt: expect.any(String),
+    });
+    expect(categories.find((c) => c.id === foodId)).toMatchObject({
+      goalTarget: 120000,
+      goalMonth: "2027-03",
+      monthlyGoal: null,
+    });
+    expect(categories.find((c) => c.name === "Wigilia 2027")).toMatchObject({
+      goalTarget: 150000,
+      goalMonth: "2027-12",
+    });
+    const december = await month("2026-12");
+    expect(december.categories[xmasId]?.available).toBe(0);
+    expect(december.categories[funId]?.assigned).toBe(45000);
+    expect((await month("2027-01")).categories[xmasId]?.assigned).toBe(0);
+
+    await api("POST", "/assistant/undo", result.undo ?? {});
+    categories = (await groupsNow()).flatMap((g) => g.categories);
+    expect(categories.find((c) => c.id === xmasId)).toMatchObject({
+      hidden: false,
+      archivedAt: null,
+    });
+    expect(categories.find((c) => c.id === foodId)).toMatchObject({
+      goalTarget: null,
+      goalMonth: null,
+    });
+    expect(categories.some((c) => c.name === "Wigilia 2027")).toBe(false);
+    const restored = await month("2026-12");
+    expect(restored.categories[xmasId]?.assigned).toBe(15000);
+    expect(restored.categories[funId]?.assigned).toBe(30000);
+    expect((await month("2027-01")).categories[xmasId]?.assigned).toBe(5000);
+  });
+
+  it("asks to cover an overspent event before archiving it", async () => {
+    const { xmasId } = await christmas();
+    await api("POST", "/transactions", {
+      accountId,
+      date: "2026-12-20",
+      amount: -20000,
+      categoryId: xmasId,
+    });
+    model.steps = [
+      use("propose_budget_changes", () => ({
+        summary: "Koniec Wigilii",
+        categoryChanges: [{ categoryId: xmasId, archive: true }],
+      })),
+      say("Najpierw trzeba pokryć przekroczenie."),
+    ];
+    const { events } = await chat("Zamknij Wigilię");
+    expect(proposals(events)).toEqual([]);
+    expect(model.results[0]?.[0]?.content).toContain("overspent by 50.00");
+  });
+
   it("undo refuses to remove a new category that already has transactions", async () => {
     const { proposal } = await proposeGift();
     const result = await api<AssistantApplyResultDto>("POST", "/assistant/apply", proposal);
