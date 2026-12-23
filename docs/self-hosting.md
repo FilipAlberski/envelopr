@@ -144,6 +144,58 @@ docker compose up -d --build
 
 Database migrations run automatically on start.
 
+### Run a published image
+
+`docker compose up -d --build` builds whatever is checked out. To run an image that CI has
+tested and scanned instead, copy its digest from the summary of a CI run on `main` or on a
+version tag, and add to `docker/.env`:
+
+```sh
+COMPOSE_FILE=docker-compose.yml:docker-compose.release.yml
+ENVELOPR_IMAGE=ghcr.io/filipalberski/envelopr@sha256:<digest>
+```
+
+If the package is private, first run `docker login ghcr.io` with a token that has only
+`read:packages`. Make a [backup](#backups), write down the digest you run now, then:
+
+```sh
+docker compose pull envelopr
+docker compose up -d envelopr
+curl -fsS http://localhost:3000/healthz   # {"status":"ok"}
+```
+
+Use the digest, not a tag: a tag can later point to another image. CI only publishes images. It
+never deploys them.
+
+### Go back to the previous image
+
+Put the previous digest in `ENVELOPR_IMAGE` and run the same three commands. Before you do,
+check whether the database changed between the two versions:
+
+```sh
+git diff --stat <old commit> <new commit> -- apps/api/drizzle
+```
+
+- **No new files:** changing the digest is enough.
+- **New files:** migrations only go forward, so the database keeps the new structure. If they
+  only add tables or columns that are nullable or have a default, the old version should still
+  work. It ignores the new data.
+- **A column or table was removed, renamed or changed its meaning:** the old version needs the
+  old database. Stop Envelopr, restore the backup made before the update into an empty database
+  and start the old digest. Everything entered since that backup is lost.
+
+## Staging with fictional data
+
+Use a separate machine, database and secrets, never a copy of the real budget. Start an empty
+Envelopr there and fill it through its API:
+
+```sh
+node apps/api/scripts/seed-demo.ts https://envelopr-staging.example.com
+```
+
+The address must match `APP_URL`. The script creates a demo user and budget and prints a random
+password. It refuses to run when the instance already has a user.
+
 ## Locked out?
 
 ```sh

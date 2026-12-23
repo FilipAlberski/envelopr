@@ -2,22 +2,28 @@ name: CI
 
 on:
   push:
+    branches: [main]
+    tags: ["v*"]
   pull_request:
+
+permissions:
+  contents: read
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # Never stop a run that may be publishing an image.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref_type != 'tag' }}
 
 jobs:
   check:
     name: Lint, typecheck, unit & API tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 26
+          node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
@@ -39,36 +45,145 @@ jobs:
           --health-cmd "pg_isready -U envelopr" --health-interval 5s
           --health-timeout 5s --health-retries 10
     steps:
-      - uses: actions/checkout@v5
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 26
+          node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm e2e
         env:
           E2E_DATABASE_URL: postgres://envelopr:envelopr@localhost:5432/envelopr
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
           name: playwright-results
           path: e2e/.results
 
-  docker:
-    name: Docker image (amd64 + arm64)
+  image:
+    name: Build, test and scan the image
     runs-on: ubuntu-latest
     needs: check
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+    env:
+      POSTGRES_IMAGE: postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+      TRIVY_IMAGE: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
     steps:
-      - uses: actions/checkout@v5
-      - uses: docker/setup-qemu-action@v3
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/build-push-action@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # One archive holds both platforms, the SBOM and the provenance. This exact
+      # archive is tested, scanned and, on main or a version tag, published.
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        id: build
         with:
           context: .
           file: docker/Dockerfile
           platforms: linux/amd64,linux/arm64
-          push: false
+          outputs: type=oci,dest=image.tar
+          provenance: mode=max
+          sbom: generator=docker/buildkit-syft-scanner:stable-1@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430
+          # Run "apk upgrade" every time instead of taking an old result from the cache.
+          no-cache-filters: runtime
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Split the archive by platform
+        run: |
+          for arch in amd64 arm64; do
+            skopeo copy --override-arch "$arch" \
+              oci-archive:image.tar "docker-archive:$arch.tar:envelopr:$arch"
+          done
+
+      - name: Start with PostgreSQL and load fictional data
+        run: |
+          docker load --input amd64.tar
+          docker network create smoke
+          docker run -d --name db --network smoke \
+            -e POSTGRES_USER=envelopr -e POSTGRES_PASSWORD=ci -e POSTGRES_DB=envelopr \
+            --health-cmd "pg_isready -h 127.0.0.1 -U envelopr" --health-interval 2s \
+            --health-retries 30 "$POSTGRES_IMAGE"
+          for _ in $(seq 60); do
+            [ "$(docker inspect -f '{{.State.Health.Status}}' db)" = healthy ] && break
+            sleep 1
+          done
+          docker run -d --name app --network smoke -p 127.0.0.1:3000:3000 \
+            -e APP_URL=http://localhost:3000 -e AUTH_SECRET="$(openssl rand -hex 32)" \
+            -e DATABASE_URL=postgres://envelopr:ci@db:5432/envelopr envelopr:amd64
+          curl -fsS --retry 30 --retry-delay 1 --retry-all-errors http://localhost:3000/healthz
+          node apps/api/scripts/seed-demo.ts http://localhost:3000 > /dev/null
+
+      - name: Container logs
+        if: failure()
+        run: docker logs app || true
+
+      # Fails on HIGH and CRITICAL problems that already have a fix. If an exception is ever
+      # needed, add .trivyignore.yaml with a reason ("statement") and an end date ("expired_at").
+      - name: Scan with Trivy
+        run: |
+          options=(--severity "HIGH,CRITICAL" --ignore-unfixed --exit-code 1)
+          if [ -f .trivyignore.yaml ]; then options+=(--ignorefile .trivyignore.yaml); fi
+          for arch in amd64 arm64; do
+            docker run --rm -v "$PWD:/work:ro" -w /work -v trivy-cache:/root/.cache \
+              "$TRIVY_IMAGE" image --input "$arch.tar" "${options[@]}"
+          done
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+        with:
+          name: image
+          path: image.tar
+          retention-days: 1
+          compression-level: 0
+
+  # The only job that can write to the registry. It runs no code from the repository
+  # and does not deploy anything.
+  publish:
+    name: Publish the image to GHCR
+    runs-on: ubuntu-latest
+    needs: [check, e2e, image]
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    permissions:
+      contents: read
+      packages: write
+    env:
+      DIGEST: ${{ needs.image.outputs.digest }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      # A version tag can be put on any commit, so check it.
+      - name: Check that the commit is on main
+        run: |
+          status=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$GITHUB_SHA" --jq .status)
+          case "$status" in
+            identical | behind) ;;
+            *) echo "::error::$GITHUB_SHA is not on main ($status)"; exit 1 ;;
+          esac
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image
+
+      - name: Push the tested archive
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then tag="$GITHUB_REF_NAME"; else tag="sha-$GITHUB_SHA"; fi
+          echo "$GH_TOKEN" | skopeo login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          skopeo copy --all --preserve-digests oci-archive:image.tar "docker://$image:$tag"
+          pushed=$(skopeo inspect --format '{{.Digest}}' "docker://$image:$tag")
+          if [ "$pushed" != "$DIGEST" ]; then
+            echo "::error::Registry has $pushed, but $DIGEST was tested"
+            exit 1
+          fi
+          cat >> "$GITHUB_STEP_SUMMARY" <<EOF
+          ### Published image
+
+          Commit $GITHUB_SHA, tag $tag. Nothing was deployed. Line for docker/.env:
+
+              ENVELOPR_IMAGE=$image@$DIGEST
+          EOF
