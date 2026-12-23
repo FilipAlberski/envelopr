@@ -1,0 +1,9 @@
+# Runs a published image instead of building from the source in this directory.
+# Set both lines in .env (see "Run a published image" in docs/self-hosting.md):
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.release.yml
+#   ENVELOPR_IMAGE=ghcr.io/filipalberski/envelopr@sha256:...
+
+services:
+  envelopr:
+    build: !reset null
+    image: ${ENVELOPR_IMAGE:?Set ENVELOPR_IMAGE in .env to an image with its sha256 digest}
