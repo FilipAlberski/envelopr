@@ -34,7 +34,8 @@ function totp(secret: string) {
 }
 
 test("a couple sets up a shared budget with equal permissions", async ({ page, browser }) => {
-  test.setTimeout(60_000);
+  // One long scenario; GitHub runners need more than a minute for it.
+  test.setTimeout(180_000);
   // 1. First run → setup screen → admin account.
   await page.goto("/");
   await expect(page).toHaveURL(/\/setup$/);

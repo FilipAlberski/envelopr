@@ -188,9 +188,20 @@ const indexRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/",
   beforeLoad: async ({ context }) => {
-    const budgets = await context.queryClient.ensureQueryData(budgetsQuery);
+    const saved = await context.queryClient.ensureQueryData(budgetsQuery);
     const last = localStorage.getItem(LAST_BUDGET_KEY);
-    const target = budgets.find((b) => b.id === last) ?? (budgets.length === 1 ? budgets[0] : null);
+    const pick = (budgets: typeof saved) =>
+      budgets.find((b) => b.id === last) ?? (budgets.length === 1 ? budgets[0] : null);
+    // The list saved on this device may predate a budget someone has just shared. Ask the
+    // server, but do not wait long when it is out of reach.
+    const target =
+      pick(saved) ??
+      pick(
+        await Promise.race([
+          context.queryClient.fetchQuery(budgetsQuery).catch(() => saved),
+          new Promise<typeof saved>((resolve) => setTimeout(() => resolve(saved), 3000)),
+        ]),
+      );
     if (target) throw redirect({ to: "/budgets/$budgetId", params: { budgetId: target.id } });
     throw redirect({ to: "/budgets" });
   },
