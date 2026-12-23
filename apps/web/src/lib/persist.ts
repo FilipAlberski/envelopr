@@ -4,8 +4,14 @@ import {
   persistQueryClientRestore,
   persistQueryClientSubscribe,
 } from "@tanstack/query-persist-client-core";
-import type { QueryClient } from "@tanstack/react-query";
+import {
+  defaultShouldDehydrateQuery,
+  hashKey,
+  type Query,
+  type QueryClient,
+} from "@tanstack/react-query";
 import { idbDelete, idbGet, idbSet } from "./idb";
+import { queryKeys } from "./queries";
 
 /**
  * Keeps the last fetched budget data on the device so the app opens without a connection
@@ -41,6 +47,13 @@ const options = (queryClient: QueryClient) => ({
   persister,
   maxAge: MAX_AGE,
   buster: BUSTER,
+  dehydrateOptions: {
+    // Never save "not logged in". Saving is delayed, so a reload right after login would
+    // restore it and show the login screen to a logged-in user.
+    shouldDehydrateQuery: (query: Query) =>
+      defaultShouldDehydrateQuery(query) &&
+      !(query.queryHash === hashKey(queryKeys.me) && query.state.data === null),
+  },
 });
 
 /** Restores saved data (bounded wait, never fails) and keeps saving changes afterwards. */
