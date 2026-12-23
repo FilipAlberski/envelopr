@@ -61,6 +61,8 @@ jobs:
         with:
           name: playwright-results
           path: e2e/.results
+          # The directory name starts with a dot.
+          include-hidden-files: true
 
   image:
     name: Build, test and scan the image
